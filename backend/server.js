@@ -1,0 +1,475 @@
+// Nexa Agents backend
+// - Serves the website in ../agents-site
+// - POST /api/chat      -> streams a real AI reply for the chosen agent (Gemini, or Claude if configured)
+// - POST /api/waitlist  -> saves an email to data/waitlist.json
+// - GET  /api/health    -> status, including whether real AI is available
+
+import http from "node:http";
+import net from "node:net";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import Anthropic from "@anthropic-ai/sdk";
+import { AGENTS, customSystem } from "./agents.js";
+import { streamGemini, geminiModels } from "./gemini.js";
+import { webSearch, sourcesBlock, searchEnabled } from "./search.js";
+import crypto from "node:crypto";
+import { runTask } from "./tasks.js";
+import { cloudEnabled, publicConfig, addToWaitlist, createShare, getShare, userFromToken, useQuota, refundQuota, deleteUser } from "./supabase.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SITE_DIR = path.resolve(here, "..", "agents-site");
+const DATA_DIR = path.join(here, "data");
+const WAITLIST_FILE = path.join(DATA_DIR, "waitlist.json");
+
+const PORT = Number(process.env.PORT) || 4317;
+const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
+const MAX_HISTORY = 16; // messages kept per conversation
+const MAX_MESSAGE_CHARS = 12000; // long enough for a pasted article or a text file
+
+// Which AI answers: Gemini when its key is set, otherwise Claude when its key is set, otherwise none
+// (the website then keeps using its built-in local brain).
+const PROVIDER = process.env.GEMINI_API_KEY ? "Gemini" : process.env.ANTHROPIC_API_KEY ? "Claude" : null;
+// Daily allowance per signed-in user (resets at midnight Jakarta time). Change them in backend/.env.
+const AI_DAILY_LIMIT = Math.max(1, Number(process.env.AI_DAILY_LIMIT) || 40);
+const SEARCH_DAILY_LIMIT = Math.max(0, Number(process.env.SEARCH_DAILY_LIMIT) || 10);
+const TASK_DAILY_LIMIT = Math.max(1, Number(process.env.TASK_DAILY_LIMIT) || 5);
+const DEEP_DAILY_LIMIT = Math.max(1, Number(process.env.DEEP_DAILY_LIMIT) || 3);
+const bearerToken = (req) => (req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+const client = PROVIDER === "Claude" ? new Anthropic() : null;
+
+// ---------- security headers ----------
+const BASE_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "X-Frame-Options": "DENY",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+};
+function supabaseOrigin() { try { return new URL(process.env.SUPABASE_URL || "").origin; } catch { return ""; } }
+// Inline <script> blocks are allowed by their exact hash, so injected scripts still cannot run.
+function pageCsp(html) {
+  const hashes = [...String(html).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash("sha256").update(m[1]).digest("base64")}'`);
+  const sb = supabaseOrigin();
+  return [
+    "default-src 'self'",
+    `script-src 'self' https://cdn.jsdelivr.net ${hashes.join(" ")}`.trim(),
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob:",
+    `connect-src 'self'${sb ? ` ${sb} ${sb.replace(/^https:/, "wss:")}` : ""}`,
+    "worker-src 'self'", "manifest-src 'self'", "frame-src 'self'",
+    "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+// ---------- helpers ----------
+function sendJson(res, status, body) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req, limitBytes = 64 * 1024) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limitBytes) throw Object.assign(new Error("Payload too large"), { status: 413 });
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  } catch {
+    throw Object.assign(new Error("Invalid JSON"), { status: 400 });
+  }
+}
+
+// The visitor's address. Behind a hosting proxy (TRUST_PROXY=1) it comes from X-Forwarded-For,
+// otherwise every visitor would share the proxy's address and one spammer would block everyone.
+const TRUST_PROXY = /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || "");
+function clientIp(req) {
+  if (TRUST_PROXY) {
+    const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    if (fwd && net.isIP(fwd)) return fwd;
+  }
+  return req.socket.remoteAddress || "unknown";
+}
+
+// Simple in-memory rate limiter: N requests per window per IP. Old entries are pruned so memory stays flat.
+const hits = new Map();
+setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (now - v.start > 10 * 60_000) hits.delete(k); }, 5 * 60_000).unref();
+function rateLimited(ip, limit = 20, windowMs = 60_000) {
+  const now = Date.now();
+  const entry = hits.get(ip) || { count: 0, start: now };
+  if (now - entry.start > windowMs) { entry.count = 0; entry.start = now; }
+  entry.count += 1;
+  hits.set(ip, entry);
+  return entry.count > limit;
+}
+
+// One PDF or image may ride along with a user message (base64, about seven megabytes at most).
+const ATTACH_MIMES = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"]);
+const MAX_ATTACH_B64 = 10_000_000;
+function cleanAttachment(a) {
+  if (!a || typeof a !== "object" || !ATTACH_MIMES.has(a.mime)) return null;
+  if (typeof a.data !== "string" || a.data.length < 16 || a.data.length > MAX_ATTACH_B64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(a.data)) return null;
+  return { mime: a.mime, data: a.data };
+}
+
+// Accept only a clean user/assistant history that starts with a user turn.
+function cleanHistory(raw) {
+  if (!Array.isArray(raw)) return null;
+  const msgs = raw
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .map((m) => ({ role: m.role, content: m.content.trim().slice(0, MAX_MESSAGE_CHARS), ...(m.role === "user" && m.attachment ? { attachment: cleanAttachment(m.attachment) } : {}) }))
+    .filter((m) => m.content.length > 0)
+    .slice(-MAX_HISTORY);
+  // Keep only the newest attachment so a request never carries more than one file.
+  let kept = false;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].attachment && !kept) kept = true;
+    else delete msgs[i].attachment;
+  }
+  while (msgs.length && msgs[0].role !== "user") msgs.shift();
+  if (!msgs.length || msgs[msgs.length - 1].role !== "user") return null;
+  return msgs;
+}
+
+// ---------- API handlers ----------
+async function handleChat(req, res) {
+  const ip = clientIp(req);
+  if (rateLimited(ip)) return sendJson(res, 429, { error: "Too many messages. Please wait a moment." });
+
+  const body = await readJson(req, 11 * 1024 * 1024); // room for one PDF or image
+  let system = body.agentId === "custom" ? customSystem(body.agent) : AGENTS[body.agentId]?.system;
+  if (!system) return sendJson(res, 400, { error: "Unknown agent." });
+  const messages = cleanHistory(body.messages);
+  if (!messages) return sendJson(res, 400, { error: "Send at least one user message." });
+  if (!PROVIDER) return sendJson(res, 503, { error: "AI is not configured on the server." });
+
+  // With accounts available, AI is for signed-in users only, within a daily allowance.
+  // This protects the free API quotas from bots and strangers once the site is public.
+  let userId = null;
+  if (cloudEnabled()) {
+    userId = await userFromToken(bearerToken(req));
+    if (!userId) return sendJson(res, 401, { error: "login_required" });
+    const left = await useQuota(userId, "ai", AI_DAILY_LIMIT);
+    if (left === null) return sendJson(res, 503, { error: "quota_unavailable" });
+    if (left < 0) return sendJson(res, 429, { error: "daily_limit" });
+    res.setHeader("X-Quota-Remaining", String(left));
+  }
+
+  // Research agents (Scout, and custom agents built on Scout) look things up on the live web first.
+  // Skipped for pasted documents or files, where the job is to summarize what the user gave.
+  const skill = body.agentId === "custom" ? body.agent?.skill : body.agentId;
+  const last = messages[messages.length - 1].content;
+  const lastHasFile = messages.some((m) => m.attachment); // questions about a file are answered from the file, not the web
+  if (skill === "scout" && searchEnabled() && last.length < 1500 && !lastHasFile && !/^The user shared the file/.test(last)) {
+    const searchLeft = userId ? await useQuota(userId, "search", SEARCH_DAILY_LIMIT) : 0;
+    if (searchLeft === null || searchLeft < 0) {
+      system += sourcesBlock([], "the daily web search allowance is used up");
+    } else {
+      const { results, error } = await webSearch(last);
+      system += sourcesBlock(results, error);
+      res.setHeader("X-Sources", String(results.length));
+    }
+  }
+
+  if (PROVIDER === "Gemini") return chatWithGemini(req, res, system, messages, () => userId && refundQuota(userId, "ai"));
+  return chatWithClaude(req, res, system, messages.map(({ role, content }) => ({ role, content })));
+}
+
+async function chatWithGemini(req, res, system, messages, onFail = () => {}) {
+  const ctrl = new AbortController();
+  res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });
+  let headersSent = false;
+  try {
+    const out = await streamGemini({
+      firstTokenMs: messages.some((m) => m.attachment) ? 45_000 : undefined,
+      system, messages, signal: ctrl.signal,
+      onText: (delta) => {
+        if (!headersSent) {
+          res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-AI-Provider": "Gemini" });
+          headersSent = true;
+        }
+        res.write(delta);
+      },
+    });
+    if (out.finishReason === "MAX_TOKENS") res.write("…");
+    res.end();
+  } catch (err) {
+    if (err.code === "aborted") return;
+    console.error("[chat:gemini]", err.code || "", String(err.message).slice(0, 200));
+    if (headersSent) return res.end("\n\n(Connection to the agent was interrupted.)");
+    if (err.code !== "blocked") onFail();
+    if (err.code === "bad_key") return sendJson(res, 503, { error: "The Gemini API key was rejected. Check GEMINI_API_KEY in backend/.env." });
+    if (err.code === "blocked") return sendJson(res, 200, { error: "blocked" });
+    return sendJson(res, 503, { error: "The AI is busy right now. Try again shortly." });
+  }
+}
+
+async function chatWithClaude(req, res, system, messages) {
+  const agent = { system };
+  let headersSent = false;
+  try {
+    const stream = client.beta.messages.stream({
+      model: MODEL,
+      max_tokens: 4000,
+      system: agent.system,
+      output_config: { effort: "low" }, // chat replies: fast and cheap
+      // If the model declines for safety reasons, the API retries on a fallback model.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      messages,
+    });
+
+    stream.on("text", (delta) => {
+      if (!headersSent) {
+        res.writeHead(200, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-cache",
+          "X-Accel-Buffering": "no",
+        });
+        headersSent = true;
+      }
+      res.write(delta);
+    });
+
+    // Stop generating if the visitor closes the chat mid-reply.
+    res.on("close", () => { if (!res.writableEnded) stream.abort(); });
+
+    const final = await stream.finalMessage();
+    if (!headersSent) {
+      const text = final.stop_reason === "refusal"
+        ? "Sorry, I can't help with that one. Try asking me something else."
+        : "Hmm, I don't have an answer for that. Could you rephrase?";
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end(text);
+    }
+    res.end();
+  } catch (err) {
+    if (err instanceof Anthropic.APIUserAbortError) return; // visitor left
+    console.error("[chat]", err?.status ?? "", err?.message ?? err);
+    if (headersSent) return res.end("\n\n(Connection to the agent was interrupted.)");
+
+    if (err instanceof Anthropic.AuthenticationError) {
+      return sendJson(res, 503, { error: "AI is not configured on the server (check ANTHROPIC_API_KEY)." });
+    } else if (err instanceof Anthropic.RateLimitError) {
+      return sendJson(res, 503, { error: "The agents are busy right now. Try again shortly." });
+    } else if (err instanceof Anthropic.BadRequestError) {
+      return sendJson(res, 400, { error: "The request could not be processed." });
+    } else if (err instanceof Anthropic.APIError) {
+      return sendJson(res, 502, { error: "The AI service had a problem. Try again." });
+    }
+    // Missing credentials surface as a plain Error before any request is sent.
+    return sendJson(res, 503, { error: "AI is not available right now." });
+  }
+}
+
+// ---------- autonomous tasks ----------
+// The agent plans, searches, reads pages and calculates on its own, then delivers a report.
+// Streams NDJSON progress events. Signed-in users only, with a small daily allowance.
+async function handleTask(req, res) {
+  const ip = clientIp(req);
+  if (rateLimited("task:" + ip, 6)) return sendJson(res, 429, { error: "Too many tasks at once. Please wait a moment." });
+  const body = await readJson(req, 64 * 1024);
+  const full = body.agentId === "custom" ? customSystem(body.agent) : AGENTS[body.agentId]?.system;
+  if (!full) return sendJson(res, 400, { error: "Unknown agent." });
+  const goal = typeof body.goal === "string" ? body.goal.replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").trim().slice(0, 1500) : "";
+  if (goal.length < 4) return sendJson(res, 400, { error: "Describe the goal in a few words." });
+  if (PROVIDER !== "Gemini") return sendJson(res, 503, { error: "Autonomous tasks need the Gemini API key on the server." });
+  const mode = body.mode === "deep" ? "deep" : "task";
+
+  let userId = null;
+  if (cloudEnabled()) {
+    userId = await userFromToken(bearerToken(req));
+    if (!userId) return sendJson(res, 401, { error: "login_required" });
+    const left = await useQuota(userId, mode, mode === "deep" ? DEEP_DAILY_LIMIT : TASK_DAILY_LIMIT);
+    if (left === null) return sendJson(res, 503, { error: "quota_unavailable" });
+    if (left < 0) return sendJson(res, 429, { error: "daily_limit" });
+    res.setHeader("X-Quota-Remaining", String(left));
+  }
+
+  // The agent keeps its persona; the chat-only rules are replaced by the task rules.
+  const persona = full.split("\n\nRules for every reply:")[0].trim();
+  const ctrl = new AbortController();
+  res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });
+  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" });
+  const emit = (e) => { if (!res.writableEnded) res.write(JSON.stringify(e) + "\n"); };
+  const ping = setInterval(() => emit({ type: "ping" }), 10_000);
+  try {
+    await runTask({ persona, goal, emit, signal: ctrl.signal, mode });
+  } catch (err) {
+    if (err.code === "aborted") return;
+    console.error("[task]", err.code || "", String(err.message).slice(0, 200));
+    if (userId && err.code !== "blocked") refundQuota(userId, mode); // a failed run does not use up the allowance
+    emit({ type: "error", error: err.code === "blocked" ? "blocked" : err.code === "bad_key" ? "bad_key" : "unavailable" });
+  } finally {
+    clearInterval(ping);
+    if (!res.writableEnded) res.end();
+  }
+}
+
+async function handleWaitlist(req, res) {
+  const ip = clientIp(req);
+  if (rateLimited("wl:" + ip, 5)) return sendJson(res, 429, { error: "Too many attempts. Try again later." });
+
+  const { email } = await readJson(req, 4096);
+  const clean = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || clean.length > 254) {
+    return sendJson(res, 400, { error: "Please enter a valid email." });
+  }
+
+  // Supabase when configured, otherwise a local JSON file.
+  if (cloudEnabled()) {
+    try { await addToWaitlist(clean); return sendJson(res, 200, { ok: true }); }
+    catch (err) { console.error("[waitlist]", err.message); return sendJson(res, 503, { error: "Could not save your email right now. Please try again." }); }
+  }
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  let list = [];
+  try { list = JSON.parse(await fs.readFile(WAITLIST_FILE, "utf8")); } catch {}
+  if (!list.some((e) => e.email === clean)) {
+    list.push({ email: clean, joinedAt: new Date().toISOString() });
+    await fs.writeFile(WAITLIST_FILE, JSON.stringify(list, null, 2));
+  }
+  sendJson(res, 200, { ok: true });
+}
+
+// ---------- short share links ----------
+const SHARE_CODE = /^[a-z2-9]{7}$/;
+const clip = (v, n) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, n) : "");
+// Only known fields, clipped. The browser re-checks everything again when importing.
+function cleanAgent(a) {
+  if (!a || typeof a !== "object" || !clip(a.name, 24)) return null;
+  return {
+    name: clip(a.name, 24), tag: clip(a.tag, 40), icon: clip(a.icon, 8), color: /^#[0-9a-f]{6}$/i.test(a.color || "") ? a.color : "#46e3a6",
+    skill: clip(a.skill, 10), tone: clip(a.tone, 14), focus: clip(a.focus, 40), greeting: clip(a.greeting, 140), signature: clip(a.signature, 60),
+    starters: (Array.isArray(a.starters) ? a.starters : []).map((s) => clip(s, 140)).filter(Boolean).slice(0, 6),
+    knowledge: (Array.isArray(a.knowledge) ? a.knowledge : []).slice(0, 30).map((k) => ({ q: clip(k && k.q, 120), a: clip(k && k.a, 600) })).filter((k) => k.q && k.a),
+  };
+}
+async function handleCreateShare(req, res) {
+  const ip = clientIp(req);
+  if (rateLimited("share:" + ip, 10)) return sendJson(res, 429, { error: "Too many share links. Try again in a minute." });
+  if (!cloudEnabled()) return sendJson(res, 503, { error: "Short links need the cloud database." });
+  const body = await readJson(req, 64 * 1024);
+  const agent = cleanAgent(body.agent);
+  if (!agent) return sendJson(res, 400, { error: "That agent could not be shared." });
+  const userId = await userFromToken(bearerToken(req));
+  if (!userId) return sendJson(res, 401, { error: "login_required" }); // short links are for signed-in users
+  try {
+    const code = await createShare(agent, userId);
+    sendJson(res, 200, { code, path: `/a/${code}` });
+  } catch (err) {
+    console.error("[share]", err.message);
+    sendJson(res, 503, { error: "Could not create a short link right now." });
+  }
+}
+async function handleDeleteAccount(req, res) {
+  const ip = clientIp(req);
+  if (rateLimited("del:" + ip, 5)) return sendJson(res, 429, { error: "Too many attempts. Try again later." });
+  if (!cloudEnabled()) return sendJson(res, 503, { error: "Accounts are not configured." });
+  const userId = await userFromToken(bearerToken(req));
+  if (!userId) return sendJson(res, 401, { error: "Please sign in again first." });
+  try {
+    await deleteUser(userId);
+    console.log("[account] deleted a user and their data");
+    sendJson(res, 200, { ok: true });
+  } catch (err) {
+    console.error("[account]", err.message);
+    sendJson(res, 503, { error: "Could not delete the account right now. Please try again." });
+  }
+}
+
+async function handleGetShare(res, code) {
+  if (!SHARE_CODE.test(code)) return sendJson(res, 404, { error: "Not found" });
+  if (!cloudEnabled()) return sendJson(res, 503, { error: "Cloud database is not configured." });
+  try {
+    const agent = await getShare(code);
+    return agent ? sendJson(res, 200, { agent }) : sendJson(res, 404, { error: "This share link does not exist." });
+  } catch (err) {
+    console.error("[share]", err.message);
+    return sendJson(res, 503, { error: "Could not load this agent right now." });
+  }
+}
+
+// ---------- static files ----------
+const TYPES = {
+  ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+};
+async function serveStatic(req, res) {
+  let urlPath;
+  try { urlPath = decodeURIComponent(new URL(req.url, "http://x").pathname); }
+  catch { return sendJson(res, 400, { error: "Bad request" }); }
+  let file = path.resolve(SITE_DIR, "." + urlPath);
+  if (file !== SITE_DIR && !file.startsWith(SITE_DIR + path.sep)) return sendJson(res, 403, { error: "Forbidden" });
+  try {
+    // Folders: "/dashboard" -> redirect to "/dashboard/", which serves its index.html
+    const stat = await fs.stat(file).catch(() => null);
+    if (stat?.isDirectory()) {
+      if (!urlPath.endsWith("/")) {
+        res.writeHead(301, { Location: urlPath + "/" });
+        return res.end();
+      }
+      file = path.join(file, "index.html");
+    }
+    const data = await fs.readFile(file);
+    if (path.extname(file) === ".html") res.setHeader("Content-Security-Policy", pageCsp(data));
+    res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+    res.end(data);
+  } catch {
+    // Friendly "page not found" page from the site folder, with a real not-found status.
+    try {
+      const page = await fs.readFile(path.join(SITE_DIR, "404.html"));
+      res.setHeader("Content-Security-Policy", pageCsp(page));
+      res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(page);
+    } catch {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("Not found");
+    }
+  }
+}
+
+// ---------- server ----------
+const server = http.createServer(async (req, res) => {
+  for (const [k, v] of Object.entries(BASE_HEADERS)) res.setHeader(k, v);
+  try {
+    const { pathname } = new URL(req.url, "http://x");
+    if (pathname === "/api/health" && req.method === "GET") return sendJson(res, 200, { ok: true, ai: !!PROVIDER, provider: PROVIDER, search: searchEnabled(), cloud: publicConfig(), model: PROVIDER === "Gemini" ? geminiModels()[0] : PROVIDER ? MODEL : null });
+    if (pathname === "/api/chat" && req.method === "POST") return await handleChat(req, res);
+    if (pathname === "/api/task" && req.method === "POST") return await handleTask(req, res);
+    if (pathname === "/api/waitlist" && req.method === "POST") return await handleWaitlist(req, res);
+    if (pathname === "/api/share" && req.method === "POST") return await handleCreateShare(req, res);
+    if (pathname === "/api/account/delete" && req.method === "POST") return await handleDeleteAccount(req, res);
+    if (pathname.startsWith("/api/share/") && req.method === "GET") return await handleGetShare(res, pathname.slice("/api/share/".length));
+    // Short share link: /a/<code> opens Studio, which loads the agent and asks before adding it.
+    const short = pathname.match(/^\/a\/([a-z2-9]{7})\/?$/);
+    if (short && req.method === "GET") { res.writeHead(302, { Location: `/agents.html?import=${short[1]}` }); return res.end(); }
+    if (pathname.startsWith("/api/")) return sendJson(res, 404, { error: "Not found" });
+    if (req.method === "GET" || req.method === "HEAD") return await serveStatic(req, res);
+    sendJson(res, 405, { error: "Method not allowed" });
+  } catch (err) {
+    console.error("[server]", err);
+    if (!res.headersSent) sendJson(res, err.status || 500, { error: err.status ? err.message : "Server error" });
+    else res.end();
+  }
+});
+
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(`Port ${PORT} is already used by another app. Stop that app, or start Nexa on another port, e.g. set PORT=4318 in backend/.env`);
+    process.exit(1);
+  }
+  throw err;
+});
+
+server.listen(PORT, () => {
+  console.log(`Nexa Agents running at http://localhost:${PORT}`);
+  if (PROVIDER === "Gemini") console.log(`AI: Gemini (models in order: ${geminiModels().join(", ")})`);
+  else if (PROVIDER === "Claude") console.log(`AI: Claude (${MODEL})`);
+  else console.log("AI: off. Put GEMINI_API_KEY in backend/.env to enable real AI replies. The site uses its local brain meanwhile.");
+  console.log(`Web search for Scout: ${searchEnabled() ? "on (Tavily)" : "off (add TAVILY_API_KEY to backend/.env)"}`);
+  console.log(`Cloud (accounts, sync, short links, waitlist): ${cloudEnabled() ? "on (Supabase)" : "off (add the SUPABASE_* values to backend/.env)"}`);
+});

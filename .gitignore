@@ -1,0 +1,16 @@
+# Secrets: never commit real keys
+.env
+.env.*
+!.env.example
+
+# Dependencies and local data
+node_modules/
+backend/data/
+
+# Editor, OS and scratch files
+.tmp-x
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.claude/
