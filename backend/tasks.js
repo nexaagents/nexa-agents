@@ -9,7 +9,7 @@ import https from "node:https";
 import zlib from "node:zlib";
 import { geminiModels } from "./gemini.js";
 import { webSearch, searchEnabled } from "./search.js";
-import { marketEnabled, findSymbols, snapshot, cardData } from "./market.js";
+import { marketEnabled, findSymbols, snapshot, cardData, marketLines } from "./market.js";
 
 const API = "https://generativelanguage.googleapis.com/v1beta/models";
 const CALL_TIMEOUT_MS = 45_000;
@@ -252,7 +252,7 @@ ${FORMAT_RULES}`;
 const FINISH_TOOL = { name: "finish_research", description: "Call this when your research is complete and you are ready to write the final report.", parameters: { type: "object", properties: { note: { type: "string", description: "Optional one line on what you found." } } } };
 const MARKET_TOOL = { name: "market_data", description: "Live stock or ETF data: price, change today, valuation, year range and recent headlines. Pass a ticker (AAPL) or a company name (Apple).", parameters: { type: "object", properties: { query: { type: "string" }, step: { type: "integer" } }, required: ["query"] } };
 const ALL_TOOLS = [{ functionDeclarations: [...TOOLS[0].functionDeclarations, ...(marketEnabled() ? [MARKET_TOOL] : []), FINISH_TOOL] }];
-const MARKET_HINT = () => (marketEnabled() ? "\n- For listed companies and ETFs, call market_data with the ticker or company name to get the live price, valuation and recent headlines, and quote those figures exactly. Never give buy or sell advice or price predictions." : "");
+const MARKET_HINT = () => (marketEnabled() ? "\n- For listed companies and ETFs, call market_data with the ticker or company name to get the live price, valuation and recent headlines, and quote those figures exactly, citing them as (Finnhub). Never give buy or sell advice or price predictions." : "");
 
 const num = (name, d) => Math.max(1, Number(process.env[name]) || d);
 const MODES = {
@@ -416,7 +416,7 @@ export async function runTask({ persona, goal, emit, signal, mode = "task" }) {
       emit({ type: "tool_done", id: eventId, ok: !!snap, market: snap ? cardData(snap) : null, summary: snap ? snap.name : "No listing found" });
       if (!snap) return { error: "No stock or ETF listing found for that name. Try the ticker symbol." };
       for (const n of snap.news) found.set(n.url, n.headline);
-      return { ...snap, note: "Live data from the market feed. Quote figures exactly. Never give buy or sell advice." };
+      return { figures: marketLines(snap), note: "Live data from Finnhub. Quote the figures exactly as formatted here and cite them as (Finnhub), never another site. Never give buy or sell advice." };
     }
     if (name === "calculate") {
       const expr = String(args.expression || "").slice(0, 300);

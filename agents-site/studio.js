@@ -160,6 +160,8 @@
   function chatHasFile(agentId = state.agent) { return chat(agentId).some((m) => ATTACH.has(m.id)); }
   function followUps(agentId, last) {
     if (last === "\u0000file") return ["Summarize it in three bullet points", "What are the action items?", "Explain it in simpler words"];
+    // After a stock question, suggest the next things an investor usually asks.
+    if (/\$[A-Za-z]{1,6}\b|\b(stocks?|shares?|valuation|earnings|dividends?|market cap|overvalued|undervalued|saham)\b/i.test(last || "")) return ["Compare it with its main competitors", "What are the biggest risks?", "Summarize the latest news"];
     const t = E.topicOf(last || "", "");
     const f = {
       scout: t ? [`Research competitors in ${t}`, "How do I share an article with you?"] : ["Research a new market"],
@@ -558,7 +560,7 @@
       } else if (e.type === "tool") {
         const detail = e.name === "read_page" ? hostOf(e.url) || noDigits(e.detail) : e.name === "calculate" ? "" : noDigits(e.detail);
         addLog(e.name, e.id, e.label, detail);
-        log.push(e.name === "web_search" ? "Searched: " + detail : e.name === "read_page" ? "Read: " + detail : "Calculated");
+        log.push(e.name === "web_search" ? "Searched: " + detail : e.name === "read_page" ? "Read: " + detail : e.name === "market_data" ? "Checked market data: " + detail : "Calculated");
         if (Number.isInteger(e.step) && e.step > 0 && e.step <= plan.length) markPlan(e.step);
         status(e.label);
       } else if (e.type === "tool_done") {
