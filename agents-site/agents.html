@@ -633,8 +633,15 @@
 
           <label class="b-field"><span>Starter prompts <em>one per line, shown as buttons</em></span><textarea name="starters" rows="3" placeholder="What time do you open?&#10;Do you have oat milk?"></textarea></label>
 
+          <div class="b-field b-docs-field">
+            <span>Documents <em>your agent answers from these: PDF, TXT, MD or a photo of a page</em></span>
+            <div class="b-docs" id="bDocs"></div>
+            <button type="button" class="b-add" id="bAddDoc"><svg class="i"><use href="#i-upload"/></svg> Add documents</button>
+            <input type="file" id="bDocFile" multiple hidden accept=".pdf,.txt,.md,.markdown,.csv,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,text/markdown,text/csv,image/png,image/jpeg,image/webp" />
+          </div>
+
           <div class="b-field">
-            <span>Knowledge <em>when a message matches, the agent answers with your text</em></span>
+            <span>Quick answers <em>when a message matches, the agent answers with your text</em></span>
             <div class="b-knowledge" id="bKnowledge"></div>
             <button type="button" class="b-add" id="bAddK"><svg class="i"><use href="#i-plus"/></svg> Add knowledge</button>
           </div>
@@ -665,7 +672,7 @@
   <div class="lite" id="shareModal" hidden>
     <div class="lite-box" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
       <header class="lite-head"><h3 id="shareTitle">Share agent</h3><button class="icon-btn" data-close-lite aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></header>
-      <p class="lite-sub">Anyone with this link can add a copy of this agent to their own Studio. Your chats are never shared.</p>
+      <p class="lite-sub">Anyone with this link can add a copy of this agent to their own Studio. Your chats and documents are never shared.</p>
       <div class="share-card" id="shareCard"></div>
       <div class="share-link"><input id="shareLink" readonly aria-label="Share link" /><button type="button" id="copyLink">Copy link</button></div>
       <div class="lite-actions"><button type="button" class="icon-btn" id="downloadAgent"><svg class="i"><use href="#i-download"/></svg> Download file</button></div>

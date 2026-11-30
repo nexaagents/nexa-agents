@@ -53,3 +53,70 @@
 .hist .x .i { width: 14px; height: 14px; }
 
 @media (prefers-reduced-motion: reduce) { .att-chip.in, .bubble.att .att-file, .hist { animation: none !important; } }
+
+/* =====================================================================
+   Knowledge agents: documents in the builder, sources under answers
+   ===================================================================== */
+.b-docs { display: grid; gap: 8px; margin: 6px 0 10px; }
+.b-docs-field { border-radius: 14px; transition: background .2s, box-shadow .2s; }
+.b-docs-field.drag { background: rgba(62,230,168,.06); box-shadow: 0 0 0 2px rgba(62,230,168,.45); }
+.doc-item { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 8px; border-radius: 12px; border: 1px solid var(--border-2, rgba(255,255,255,.1)); background: rgba(255,255,255,.03); animation: docIn .5s var(--spring) both; }
+@keyframes docIn { from { opacity: 0; transform: translate3d(-10px, 0, 0) rotate(-1.5deg) scale(.96); } }
+.doc-ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex-shrink: 0; background: rgba(242,180,90,.15); color: #f2b45a; }
+.doc-ico .i { width: 17px; height: 17px; }
+.doc-meta { flex: 1; min-width: 0; }
+.doc-meta b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doc-meta small { display: block; font-size: 11.5px; color: var(--muted); }
+.doc-del { width: 28px; height: 28px; border-radius: 8px; border: 0; background: transparent; color: var(--dim); display: grid; place-items: center; cursor: pointer; flex-shrink: 0; transition: background .2s, color .2s; }
+.doc-del .i { width: 14px; height: 14px; transition: transform .3s var(--spring); }
+.doc-del:hover { background: rgba(248,113,113,.14); color: #f87171; }
+.doc-del:hover .i { transform: rotate(90deg); }
+/* Reading: the page icon flips like it is being scanned, a bar sweeps underneath */
+.doc-item.reading .doc-ico .i { animation: pageScan 1.2s ease-in-out infinite; }
+@keyframes pageScan { 50% { transform: rotateY(180deg); } }
+.doc-bar { display: block; height: 3px; margin-top: 6px; border-radius: 3px; background: rgba(255,255,255,.07); overflow: hidden; }
+.doc-bar i { display: block; height: 100%; width: 40%; border-radius: 3px; background: linear-gradient(90deg, transparent, #f2b45a, transparent); animation: docSweep 1.2s ease-in-out infinite; }
+@keyframes docSweep { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+.doc-cap { height: 3px; border-radius: 3px; background: rgba(255,255,255,.06); overflow: hidden; }
+.doc-cap i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #46e3a6, #f2b45a); transition: width .6s var(--out); }
+
+/* Sources under an answer: chips that pop in one after another */
+.doc-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 2px; }
+.doc-refs .dr-l { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); margin-right: 2px; }
+.doc-refs .dr { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; padding: 3px 10px 3px 7px; border-radius: 999px; font-size: 12px; color: var(--text); background: rgba(242,180,90,.09); border: 1px solid rgba(242,180,90,.28); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: refPop .45s var(--spring) both; }
+.doc-refs .dr:nth-child(3) { animation-delay: .06s; } .doc-refs .dr:nth-child(4) { animation-delay: .12s; } .doc-refs .dr:nth-child(5) { animation-delay: .18s; }
+.doc-refs .dr .i { width: 12px; height: 12px; color: #f2b45a; flex-shrink: 0; }
+@keyframes refPop { from { opacity: 0; transform: scale(.7) translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .doc-item, .doc-refs .dr, .doc-item.reading .doc-ico .i, .doc-bar i { animation: none !important; } }
+
+/* =====================================================================
+   Live market card: the price ticks in, the year-range marker slides to place
+   ===================================================================== */
+.mk-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 4px 0 12px; }
+.mk { --mk: #3ee6a8; position: relative; overflow: hidden; padding: 14px 14px 10px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--mk) 30%, transparent); background: linear-gradient(160deg, color-mix(in srgb, var(--mk) 10%, transparent), rgba(255,255,255,.02) 60%); animation: mkIn .6s var(--out) both; }
+.mk.down { --mk: #f87171; }
+@keyframes mkIn { from { opacity: 0; transform: translate3d(0, 12px, 0) scale(.97); } }
+.mk-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mk-sym { font-weight: 800; font-size: 13px; letter-spacing: .02em; padding: 2px 8px; border-radius: 7px; background: color-mix(in srgb, var(--mk) 18%, transparent); color: var(--mk); }
+.mk-name { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-live { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.mk-live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--mk); animation: livePulse 1.4s ease-in-out infinite; }
+.mk-price { display: flex; align-items: baseline; gap: 10px; margin: 10px 0 8px; }
+.mk-price b { font-size: 26px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; animation: tickIn .7s var(--spring) .1s both; }
+@keyframes tickIn { from { opacity: 0; transform: translate3d(0, 14px, 0); clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+.mk-chg { display: inline-flex; align-items: center; gap: 3px; font-weight: 700; font-size: 13.5px; color: var(--mk); font-variant-numeric: tabular-nums; }
+.mk-chg .i { width: 13px; height: 13px; }
+.mk.down .mk-chg .i { transform: rotate(180deg); }
+.mk-range .mk-l { font-size: 11px; color: var(--dim); }
+.mk-bar { position: relative; height: 4px; margin: 6px 0 4px; border-radius: 4px; background: linear-gradient(90deg, rgba(248,113,113,.45), rgba(255,255,255,.12), rgba(62,230,168,.5)); }
+.mk-bar i { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mk) 45%, transparent); animation: markerSlide 1s var(--out) .25s both; }
+@keyframes markerSlide { from { left: 0; opacity: 0; } }
+.mk-range small { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mk-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.07); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mk-stats span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-stats small { display: block; font-size: 10.5px; font-weight: 500; color: var(--dim); margin-bottom: 1px; }
+.mk-foot { margin-top: 8px; font-size: 10.5px; color: var(--dim); }
+.mk-mini { margin-top: 4px; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--text); animation: chipIn .4s var(--spring) both; }
+.mk-mini span { color: #3ee6a8; font-weight: 700; }
+.mk-mini.down span { color: #f87171; }
+@media (prefers-reduced-motion: reduce) { .mk, .mk-price b, .mk-bar i, .mk-live::before { animation: none !important; } }

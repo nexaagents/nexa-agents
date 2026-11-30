@@ -182,7 +182,7 @@
     return `<div class="msg bot" data-id="${m.id}">${avatar(a)}<div class="body">
       <div class="who">${esc(a.name)}<span>· ${when(m.ts)}${m.ai ? ` · ${icon("sparkle")} ${esc(m.ai)}` : ""}</span></div>
       ${m.task ? taskSumHtml(m) : m.steps && m.steps.length ? stepsHtml(m.steps) : ""}
-      <div class="md">${md(m.text)}</div>${chartHtml(m.chart)}
+      ${m.market ? marketCardsHtml(m.market) : ""}<div class="md">${md(m.text)}</div>${chartHtml(m.chart)}${m.refs && m.refs.length ? `<div class="doc-refs"><span class="dr-l">From your documents</span>${m.refs.slice(0, 4).map((r) => `<span class="dr">${icon("file")}${esc(r)}</span>`).join("")}</div>` : ""}
       <div class="actions">
         <button class="act" data-act="copy">${icon("copy")}<span>Copy</span></button>
         <button class="act" data-act="listen" aria-label="Read this reply aloud">${icon("volume")}<span>Listen</span></button>
@@ -257,7 +257,7 @@
     const useAI = (AI.on && !needsSignIn && !(file && file.kind === "data") && !knowledgeHit) || !!attach;
     if (needsSignIn && !AI.nudged) { AI.nudged = true; setTimeout(() => toast(`Sign in (bottom left) to get ${AI.label} replies. Using the offline brain for now.`), 1200); }
     const result = useAI
-      ? { ...local, steps: [...(file || attach ? [`Reading ${(file || attach).name}`] : []), "Understanding your request", ...(AI.search && skillOf(agentId) === "scout" && !file && !attach && !chatHasFile(agentId) && text.length < 1500 ? ["Searching the web"] : []), `Thinking with ${AI.label}`], chart: null }
+      ? { ...local, steps: [...(file || attach ? [`Reading ${(file || attach).name}`] : []), "Understanding your request", ...(a.custom && a.def && (a.def.docs || []).length ? ["Searching your documents"] : []), ...(AI.search && skillOf(agentId) === "scout" && !(a.custom && a.def && (a.def.docs || []).length) && !file && !attach && !chatHasFile(agentId) && text.length < 1500 ? ["Searching the web"] : []), `Thinking with ${AI.label}`], chart: null }
       : local;
     const wrap = document.createElement("div");
     wrap.className = "msg bot fresh";
@@ -312,7 +312,10 @@
     body.classList.remove("cursor");
     const finished = aiText !== null ? !aiStopped : !stopFlag;
     const finalText = aiText !== null ? (aiStopped ? aiText + "\n\n(stopped)" : aiText) : finished ? result.text : shown + "\n\n(stopped)";
-    msgs.push({ id: uid(), role: "bot", text: finalText, steps: result.steps, chart: finished ? result.chart : null, ts: Date.now(), ...(aiText !== null ? { ai: AI.label } : {}) });
+    // Source chips only for documents the answer really cites, like "(from menu.pdf)".
+    const refs = (aiText !== null ? (AI.lastRefs || []).filter((r) => finalText.toLowerCase().includes(r.toLowerCase())) : result.refs) || [];
+    const market = aiText !== null ? AI.lastMarket : null; AI.lastMarket = null;
+    msgs.push({ id: uid(), role: "bot", text: finalText, steps: result.steps, chart: finished ? result.chart : null, ts: Date.now(), ...(aiText !== null ? { ai: AI.label } : {}), ...(refs && refs.length ? { refs } : {}), ...(market ? { market } : {}) });
 
     // Tasks come from the user's own list (parsed locally), so they are added the same way with or without AI.
     if (finished && local.tasks && local.tasks.length) {
@@ -504,7 +507,7 @@
       <ul class="steps-list">${((m.task && m.task.plan) || []).map((p) => `<li class="done plan-li"><span class="ic ok">${icon("check")}</span>${esc(p)}</li>`).join("")}${log.map((x) => `<li class="done log-li"><span class="ic ok">${icon("check")}</span>${esc(x)}</li>`).join("")}</ul></div>${deep ? tocHtml(m) : ""}`;
   }
 
-  const TOOL_ICON = { web_search: "search", read_page: "globe", calculate: "calc", write: "edit" };
+  const TOOL_ICON = { web_search: "search", read_page: "globe", calculate: "calc", market_data: "sage", write: "edit" };
   async function runTaskGoal(goal, { regen = false, mode = curMode() } = {}) {
     goal = goal.trim();
     if (mode === "chat") mode = "task";
@@ -565,6 +568,7 @@
         const found = (e.found || []).map((f) => hostOf(f.url)).filter(Boolean);
         const isRead = li.classList.contains("read_page");
         if (isRead && e.ok) { readCount++; const c = $(".tb-count", wrap); c.textContent = `${numWord(readCount)} source${readCount === 1 ? "" : "s"} read`; c.classList.remove("bump"); void c.offsetWidth; c.classList.add("bump"); }
+        if (e.market) { li.lastElementChild.insertAdjacentHTML("beforeend", `<div class="mk-mini ${(e.market.changePct || 0) >= 0 ? "up" : "down"}"><b>${esc(e.market.symbol)}</b> ${fmtMoney(e.market.price, e.market.currency)}${typeof e.market.changePct === "number" ? ` <span>${e.market.changePct >= 0 ? "+" : ""}${e.market.changePct.toFixed(2)}%</span>` : ""}</div>`); return; }
         const note = found.length ? "Found " + numWord(found.length) + " result" + (found.length === 1 ? "" : "s") : e.ok ? (isRead ? "Read the page" : "Done") : noDigits(e.summary || "Did not work");
         li.lastElementChild.insertAdjacentHTML("beforeend", `<small>${esc(note)}</small>${found.length ? `<div class="chips">${[...new Set(found)].slice(0, 6).map((h) => `<span>${esc(h)}</span>`).join("")}</div>` : ""}`);
       } else if (e.type === "writing") {
@@ -880,7 +884,7 @@
     scout: "Research and summaries", quill: "Writing and copy", atlas: "Plans and schedules",
     sage: "Data analysis", echo: "Customer replies", nova: "Ideas and names",
   };
-  const ICONS = ["🤖", "☕", "📚", "📣", "💪", "🍳", "🎧", "🛍️", "✈️", "🏡", "🧠", "🎓", "🌱", "💼", "🎮", "🐾", "💡", "🧾", "🩺", "🎬", "🚀", "🌙", "🧩", "🔥"];
+  const ICONS = ["🤖", "📈", "☕", "📚", "📣", "💪", "🍳", "🎧", "🛍️", "✈️", "🏡", "🧠", "🎓", "🌱", "💼", "🎮", "🐾", "💡", "🧾", "🩺", "🎬", "🚀", "🌙", "🧩", "🔥"];
   const COLORS = ["#46e3a6", "#4cc3d4", "#a191f2", "#f2b45a", "#93b6dc", "#e597ad", "#9cc58a", "#d98b5f"];
   const TONES = { friendly: "Friendly", professional: "Professional", playful: "Playful", bold: "Bold" };
   const TONE_OPENERS = {
@@ -899,6 +903,11 @@
       greeting: "Tell me what you are launching and I will write posts people actually stop for.", starters: ["Write a tweet about our new menu", "Write a caption about weekend vibes", "Give me headlines about our summer sale"], knowledge: [] },
     { label: "💪 Fitness coach", name: "Coach Kai", tag: "Plans your training week", icon: "💪", color: "#9cc58a", skill: "atlas", tone: "friendly", focus: "my fitness routine", signature: "Coach Kai",
       greeting: "Give me your workouts for the week and I will build you a balanced plan.", starters: ["Plan my week: run, yoga, strength training, rest, swim", "Plan a beginner workout routine"], knowledge: [{ q: "rest day recovery sore muscles", a: "Rest days are when you actually get stronger. Sleep well, stretch lightly and keep moving a little." }] },
+    { label: "📈 Trading plan coach", name: "Trade Mentor", tag: "Checks trades against your own plan", icon: "📈", color: "#46e3a6", skill: "sage", tone: "professional", focus: "my trading plan", signature: "",
+      greeting: "Add your trading plan, risk rules and journal as documents. I check trade ideas against your own rules and review your trades. I never give buy or sell signals.",
+      starters: ["Does this trade follow my plan?", "What is my maximum risk per trade?", "Review the trades in my journal", "Which mistakes do I repeat most?"],
+      knowledge: [{ q: "signal buy sell should i buy tip prediction", a: "I do not give buy or sell signals or price predictions. Tell me the setup you are looking at and I will check it against the rules in your own trading plan." },
+        { q: "revenge trading tilt losing streak angry", a: "Your plan should have a stop rule for bad days. If you feel the urge to win it back, step away, write down what happened, and come back to the plan before the next trade." }] },
   ];
 
   function hexBg(hex) { return /^#[0-9a-f]{6}$/i.test(hex) ? hex + "38" : "rgba(139,123,255,.22)"; }
@@ -954,6 +963,11 @@
     const c = a.def;
     const k = matchKnowledge(c.knowledge, text);
     if (k) return { steps: [`Checking ${c.name}'s knowledge`, "Found a matching answer", "Writing the reply"], text: applyTone(k.a, c) };
+    const dp = pickDocs(c, text);
+    if (dp && dp.top && dp.top.s > 1.2) {
+      const ex = dp.top.c.text.replace(/\s+/g, " ").trim();
+      return { steps: ["Searching your documents", "Found a matching passage", "Writing the reply"], refs: [dp.top.c.doc], text: applyTone(`Here is what **${dp.top.c.doc}** says about that:\n\n> ${ex.slice(0, 600)}${ex.length > 600 ? "…" : ""}`, c) };
+    }
     // A greeting or "what can you do?" gets the agent's own introduction and its starter questions.
     if (/^\s*(hi|hello|hey|hai|halo|hola|yo|good (morning|afternoon|evening))\b|what (can|do) you do|who are you|how can you help|^\s*help\s*[?!.]*\s*$|bisa apa|kamu siapa|apa yang bisa/i.test(text)) {
       const tries = (c.starters || []).slice(0, 4);
@@ -967,9 +981,111 @@
     return { ...r, steps, text: applyTone(r.text, c) };
   }
 
+  // ---------- Knowledge agents: documents ----------
+  // Documents are read into text once (PDFs and photos by the AI, text files right here), stored with the
+  // agent, and searched for every question. Only the best matching passages are sent to the AI.
+  const DOC_MAX_CHARS = 150_000, AGENT_DOC_MAX = 250_000, ALL_DOCS_MAX = 1_000_000, DOCS_PER_AGENT = 8;
+  const DOC_CHUNKS = new Map();
+  function docChunks(d) {
+    const key = d.id + ":" + d.chars;
+    if (DOC_CHUNKS.has(key)) return DOC_CHUNKS.get(key);
+    const out = []; let cur = "";
+    for (const p of String(d.text || "").split(/\n{2,}/)) {
+      if (cur && (cur.length + p.length) > 1400) { out.push(cur); cur = ""; }
+      cur = cur ? cur + "\n\n" + p : p;
+      while (cur.length > 2000) { out.push(cur.slice(0, 1600)); cur = cur.slice(1600); }
+    }
+    if (cur.trim()) out.push(cur);
+    const chunks = out.map((t, i) => ({ doc: d.name, i, text: t.trim(), toks: ktok(t) })).filter((c) => c.text);
+    DOC_CHUNKS.set(key, chunks);
+    return chunks;
+  }
+  const near = (t, w) => t === w || (t.length > 4 && w.length > 4 && (t.startsWith(w) || w.startsWith(t)));
+  // Keyword search (BM25 style) over every passage of the agent's documents.
+  function pickDocs(def, query) {
+    const docs = (def && Array.isArray(def.docs)) ? def.docs : [];
+    if (!docs.length) return null;
+    const all = docs.flatMap(docChunks);
+    const q = [...new Set(ktok(query))].slice(0, 24);
+    const N = all.length || 1, avg = all.reduce((s, c) => s + c.toks.length, 0) / N || 1;
+    const df = Object.fromEntries(q.map((w) => [w, all.filter((c) => c.toks.some((t) => near(t, w))).length]));
+    const scored = all.map((c) => {
+      let s = 0;
+      for (const w of q) {
+        const tf = c.toks.filter((t) => near(t, w)).length;
+        if (!tf) continue;
+        const idf = Math.log(1 + (N - df[w] + 0.5) / (df[w] + 0.5));
+        s += idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * c.toks.length / avg));
+      }
+      return { c, s };
+    }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
+    const hit = scored.length > 0;
+    const picked = hit ? scored.slice(0, 10).map((x) => x.c) : docs.map((d) => docChunks(d)[0]).filter(Boolean).slice(0, 4);
+    let budget = 24000; const items = [];
+    for (const c of picked) { if (budget <= 200) break; const t = c.text.slice(0, Math.min(2400, budget)); items.push({ doc: c.doc, text: t }); budget -= t.length; }
+    return { items, hit, refs: hit ? [...new Set(items.map((x) => x.doc))].slice(0, 4) : [], top: scored[0] || null };
+  }
+
+  let docBusy = 0;
+  const docSize = (n) => (n < 4000 ? "Short" : n < 30000 ? "Medium length" : "Long");
+  function renderDocs() {
+    const box = $("#bDocs"); if (!box) return;
+    const docs = (draft && draft.docs) || [];
+    const total = docs.reduce((s, d) => s + (d.chars || 0), 0);
+    box.innerHTML = docs.map((d, i) => `<div class="doc-item" data-doc="${i}"><span class="doc-ico">${icon("file")}</span><span class="doc-meta"><b>${esc(d.name)}</b><small>${docSize(d.chars || 0)} document${d.truncated ? " · only the first part fits" : ""}</small></span><button type="button" class="doc-del" data-docdel="${i}" aria-label="Remove document">${icon("x")}</button></div>`).join("")
+      + Array.from({ length: docBusy }, () => `<div class="doc-item reading"><span class="doc-ico">${icon("file")}</span><span class="doc-meta"><b>Reading your document…</b><small class="doc-bar"><i></i></small></span></div>`).join("")
+      + (!docs.length && !docBusy ? `<div class="b-empty-k">No documents yet. Add a menu, price list, FAQ, policy or class notes, and your agent will answer from them.</div>` : "")
+      + (docs.length ? `<div class="doc-cap" title="Document space used"><i style="width:${Math.min(100, Math.round((total / AGENT_DOC_MAX) * 100))}%"></i></div>` : "");
+  }
+  async function addDocFiles(files) {
+    const target = draft;
+    if (!target) return;
+    target.docs = Array.isArray(target.docs) ? target.docs : [];
+    for (const file of files) {
+      if (target.docs.length + docBusy >= DOCS_PER_AGENT) { toast("An agent can hold up to eight documents"); break; }
+      const isText = /\.(txt|md|markdown|csv)$/i.test(file.name) || /^text\//.test(file.type);
+      const isBin = !isText && isBinaryFile(file);
+      if (!isText && !isBin) { toast(`${file.name}: use a PDF, TXT, MD or a photo of a page`); continue; }
+      if (isBin && !AI.on) { toast("Reading PDFs needs the live AI, which is not available right now. TXT and MD files still work."); continue; }
+      if (isBin && Cloud.cfg && !Cloud.user) { toast("Sign in to read PDFs and photos into your agent"); continue; }
+      docBusy++; renderDocs();
+      try {
+        let text = "", truncated = false;
+        if (isText) {
+          if (file.size > 2 * 1024 * 1024) throw new Error("that text file is too big");
+          text = await file.text();
+        } else {
+          const isPdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
+          if (file.size > (isPdf ? MAX_PDF : MAX_IMG)) throw new Error("that file is too big. Try one under seven megabytes");
+          const prep = isPdf ? { mime: "application/pdf", data: await readB64(file) } : await prepImage(file);
+          const token = await Cloud.token();
+          const r = await fetch("/api/extract", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ file: { mime: prep.mime, data: prep.data } }) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error === "daily_limit" ? "you used today's free AI allowance" : j.error === "login_required" ? "please sign in again" : (j.error || "could not read it").replace(/\.$/, "").toLowerCase());
+          text = j.text || ""; truncated = !!j.truncated;
+        }
+        text = text.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        if (text.length < 20) throw new Error("no readable text was found");
+        if (text.length > DOC_MAX_CHARS) { text = text.slice(0, DOC_MAX_CHARS); truncated = true; }
+        const used = target.docs.reduce((s, d) => s + (d.chars || 0), 0);
+        const usedAll = (state.custom || []).filter((c) => c.id !== editingId).reduce((s, c) => s + (c.docs || []).reduce((x, d) => x + (d.chars || 0), 0), 0);
+        const room = Math.min(AGENT_DOC_MAX - used, ALL_DOCS_MAX - usedAll - used);
+        if (room < 200) throw new Error("the document space is full. Remove a document first");
+        if (text.length > room) { text = text.slice(0, room); truncated = true; }
+        target.docs.push({ id: uid(), name: file.name.slice(0, 80), chars: text.length, text, truncated, ts: Date.now() });
+        toast(`${file.name.slice(0, 40)} added to your agent`);
+      } catch (err) {
+        toast(`${file.name.slice(0, 40)}: ${err.message}`);
+      } finally {
+        docBusy--;
+        if (draft === target) { renderDocs(); renderPreview(); }
+      }
+    }
+  }
+
   // ---------- Builder UI ----------
   let draft = null, editingId = null;
-  const blank = () => ({ name: "", tag: "", icon: "🤖", color: COLORS[0], skill: "echo", tone: "friendly", focus: "", greeting: "", signature: "", starters: [], knowledge: [] });
+  const blank = () => ({ name: "", tag: "", icon: "🤖", color: COLORS[0], skill: "echo", tone: "friendly", focus: "", greeting: "", signature: "", starters: [], knowledge: [], docs: [] });
   const F = () => $("#bForm");
 
   function openBuilder(id) {
@@ -993,7 +1109,7 @@
     const f = F();
     f.name.value = draft.name; f.tag.value = draft.tag; f.focus.value = draft.focus; f.signature.value = draft.signature;
     f.greeting.value = draft.greeting; f.starters.value = (draft.starters || []).join("\n");
-    renderPickers(); renderKnowledge(); renderPreview();
+    renderPickers(); renderKnowledge(); renderDocs(); renderPreview();
   }
   function renderPickers() {
     $("#bIcons").innerHTML = ICONS.map((i) => `<button type="button" class="${draft.icon === i ? "sel" : ""}" data-icon="${i}">${i}</button>`).join("");
@@ -1022,7 +1138,7 @@
     const c = { ...draft, id: "preview", name: draft.name || "Your agent" };
     const a = buildAgent(c);
     $("#pvCard").innerHTML = `<div class="big" style="background:${a.color}">${a.icon}</div><h3>${esc(a.name)}</h3><p>${esc(a.tag)}</p>
-      <div class="pv-meta"><span>Brain: ${AGENTS[c.skill].name}</span><span>${TONES[c.tone]}</span>${(c.knowledge || []).filter((k) => k.q && k.a).length ? `<span>Has knowledge</span>` : ""}</div>`;
+      <div class="pv-meta"><span>Brain: ${AGENTS[c.skill].name}</span><span>${TONES[c.tone]}</span>${(c.knowledge || []).filter((k) => k.q && k.a).length ? `<span>Has knowledge</span>` : ""}${(c.docs || []).length ? `<span>${cap(numWord(c.docs.length))} document${c.docs.length === 1 ? "" : "s"}</span>` : ""}</div>`;
     let html = `<div class="pv-bubble">${esc(a.hello)}</div><div class="pv-starters">${a.sug.slice(0, 3).map((s) => `<button type="button" data-pvtry="${esc(s[2])}">${esc(s[0])}</button>`).join("")}</div>`;
     if (testMsg) {
       AGENTS.preview = a;
@@ -1043,6 +1159,13 @@
     const to = e.target.closest("[data-tone]"); if (to) { draft.tone = to.dataset.tone; renderPickers(); return renderPreview(); }
     const kd = e.target.closest("[data-kdel]"); if (kd) { readForm(); draft.knowledge.splice(+kd.dataset.kdel, 1); renderKnowledge(); return renderPreview(); }
   });
+  $("#bAddDoc").addEventListener("click", () => $("#bDocFile").click());
+  $("#bDocFile").addEventListener("change", (e) => { const files = [...e.target.files]; e.target.value = ""; addDocFiles(files); });
+  $("#bDocs").addEventListener("click", (e) => { const d = e.target.closest("[data-docdel]"); if (!d || !draft) return; draft.docs.splice(+d.dataset.docdel, 1); renderDocs(); renderPreview(); toast("Document removed"); });
+  const docDrop = $("#bDocs").parentElement;
+  docDrop.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); docDrop.classList.add("drag"); } });
+  docDrop.addEventListener("dragleave", (e) => { if (!docDrop.contains(e.relatedTarget)) docDrop.classList.remove("drag"); });
+  docDrop.addEventListener("drop", (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); e.stopPropagation(); docDrop.classList.remove("drag"); addDocFiles([...e.dataTransfer.files]); });
   $("#bAddK").addEventListener("click", () => {
     readForm(); draft.knowledge.push({ q: "", a: "" }); renderKnowledge();
     const items = $$(".k-item"); $('[data-kf="q"]', items[items.length - 1]).focus();
@@ -1055,6 +1178,7 @@
   $("#bForm").addEventListener("submit", (e) => {
     e.preventDefault();
     readForm();
+    if (docBusy) return toast("Wait a moment, your documents are still being read");
     if (!draft.name) { F().name.focus(); return toast("Give your agent a name"); }
     draft.knowledge = draft.knowledge.filter((k) => k.q && k.a);
     if (editingId) {
@@ -1096,6 +1220,30 @@
       if (!chat().length) renderThread();
     }).catch(() => { AI.on = false; renderBar(); });
   }
+  // ---------- Live market card ----------
+  const fmtMoney = (v, cur) => { if (typeof v !== "number" || !isFinite(v)) return "—"; try { return new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD", maximumFractionDigits: v >= 100 ? 2 : 4 }).format(v); } catch { return v.toFixed(2); } };
+  const fmtBig = (v, cur) => { if (typeof v !== "number" || !isFinite(v)) return "—"; try { return new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD", notation: "compact", maximumFractionDigits: 2 }).format(v); } catch { return String(Math.round(v)); } };
+  function marketCardsHtml(list) {
+    const ok = (Array.isArray(list) ? list : []).filter((s) => s && typeof s.price === "number" && typeof s.symbol === "string").slice(0, 2);
+    if (!ok.length) return "";
+    return `<div class="mk-cards">${ok.map((s, i) => {
+      const up = (s.changePct || 0) >= 0, cur = /^[A-Z]{3}$/.test(s.currency || "") ? s.currency : "USD";
+      const hasRange = typeof s.week52High === "number" && typeof s.week52Low === "number" && s.week52High > s.week52Low;
+      const pos = hasRange ? Math.max(0, Math.min(100, ((s.price - s.week52Low) / (s.week52High - s.week52Low)) * 100)) : 50;
+      return `<div class="mk ${up ? "up" : "down"}" style="animation-delay:${i * 90}ms">
+        <div class="mk-top"><span class="mk-sym">${esc(s.symbol)}</span><span class="mk-name">${esc(String(s.name || "").slice(0, 40))}</span><span class="mk-live">Live</span></div>
+        <div class="mk-price"><b>${fmtMoney(s.price, cur)}</b>${typeof s.changePct === "number" ? `<span class="mk-chg">${icon("arrow-up")}${up ? "+" : ""}${s.changePct.toFixed(2)}%</span>` : ""}</div>
+        ${hasRange ? `<div class="mk-range"><span class="mk-l">Year range</span><div class="mk-bar"><i style="left:${pos.toFixed(1)}%"></i></div><small><span>${fmtMoney(s.week52Low, cur)}</span><span>${fmtMoney(s.week52High, cur)}</span></small></div>` : ""}
+        <div class="mk-stats"><span><small>Market cap</small>${fmtBig(s.marketCap, cur)}</span><span><small>P/E</small>${typeof s.pe === "number" ? s.pe.toFixed(1) : "—"}</span><span><small>Today</small>${fmtMoney(s.low, cur)} – ${fmtMoney(s.high, cur)}</span></div>
+        <div class="mk-foot">Live market data · not financial advice</div></div>`;
+    }).join("")}</div>`;
+  }
+  function readMarketHeader(r) {
+    const raw = r.headers.get("x-market");
+    if (!raw) return null;
+    try { const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)); const list = JSON.parse(new TextDecoder().decode(bytes)); return Array.isArray(list) ? list.slice(0, 2) : null; } catch { return null; }
+  }
+
   async function streamAI(agentId, body) {
     const a = AGENTS[agentId];
     const recent = chat(agentId).slice(-14);
@@ -1106,7 +1254,10 @@
         : m.role === "user" && m.file ? `The user shared the file "${m.file.name}":\n\n${m.input || ""}` : m.text;
       return { role: m.role === "user" ? "user" : "assistant", content: content.slice(0, 12000), ...(m === withFile ? { attachment: ATTACH.get(m.id) } : {}) };
     });
-    const payload = a.custom ? { agentId: "custom", agent: sanitizeAgent(a.def), messages: history } : { agentId, messages: history };
+    const users = recent.filter((m) => m.role === "user");
+    const picked = a.custom ? pickDocs(a.def, users.slice(-2).map((m) => m.text || "").join(" ")) : null;
+    AI.lastRefs = picked ? picked.refs : null;
+    const payload = a.custom ? { agentId: "custom", agent: sanitizeAgent(a.def), messages: history, ...(picked ? { docs: picked.items } : {}) } : { agentId, messages: history };
     aiCtrl = new AbortController();
     let text = "";
     try {
@@ -1114,6 +1265,8 @@
       const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(payload), signal: aiCtrl.signal });
       const left = r.headers.get("x-quota-remaining");
       if (left !== null) AI.left = Number(left);
+      AI.lastMarket = readMarketHeader(r);
+      if (AI.lastMarket) body.insertAdjacentHTML("beforebegin", marketCardsHtml(AI.lastMarket));
       const type = r.headers.get("content-type") || "";
       if (type.includes("application/json")) {
         const j = await r.json().catch(() => ({}));
