@@ -17,3 +17,9 @@ Thumbs.db
 
 # Brand drafts that were not chosen
 brand/drafts/
+
+# Video build output and raw screenshots (upload the MP4 on GitHub instead of committing it)
+brand/video/shots/
+brand/video/*.mp4
+brand/video/*.webm
+brand/video/*.jpg

@@ -1,6 +1,18 @@
-# Nexa Agents
+<p align="center">
+  <img src="brand/nexa-chrome-knot.png" alt="Nexa" width="120">
+</p>
 
-AI agents that do the work: research, writing, planning, analysis, support and creative ideas, in one studio.
+<h1 align="center">Nexa Agents</h1>
+
+<p align="center">AI agents that do the work: research, writing, planning, analysis, support and creative ideas, in one studio.</p>
+
+<p align="center">
+  <a href="https://github.com/nexaagents/nexa-agents/releases/download/tutorial-v1/nexa-tutorial.mp4">
+    <img src="brand/video/nexa-tutorial-cover.png" alt="Watch the Nexa tutorial video" width="100%">
+  </a>
+  <br>
+  <a href="https://github.com/nexaagents/nexa-agents/releases/download/tutorial-v1/nexa-tutorial.mp4"><b>▶ Watch the tutorial</b></a> · <a href="https://github.com/nexaagents/nexa-agents/releases/tag/tutorial-v1">All downloads</a>
+</p>
 
 ## Features
 
