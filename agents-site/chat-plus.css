@@ -134,3 +134,34 @@
 #aboutBtn .i { color: #3ee6a8; }
 #aboutBtn:hover .i { transform: rotate(25deg) scale(1.15); }
 .steps-list .st-d { color: var(--dim); }
+
+/* "Remember this?" chip: slides in under the answer, folds away when handled */
+.mem-chip { display: flex; align-items: center; gap: 10px; margin: 10px 0 2px; padding: 8px 8px 8px 12px; border-radius: 14px; border: 1px dashed rgba(62,230,168,.45); background: rgba(62,230,168,.06); animation: memIn .55s var(--spring) both; transition: opacity .3s, transform .3s; }
+.mem-chip.out { opacity: 0; transform: translateY(-6px) scale(.97); }
+@keyframes memIn { from { opacity: 0; transform: translate3d(-12px, 0, 0); } }
+.mem-chip .mc-ic { color: #3ee6a8; display: grid; place-items: center; flex-shrink: 0; }
+.mem-chip .mc-ic .i { width: 16px; height: 16px; animation: memTwinkle 2.6s ease-in-out infinite; }
+@keyframes memTwinkle { 50% { transform: rotate(18deg) scale(1.15); } }
+.mem-chip .mc-t { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
+.mem-chip .mc-t b { color: var(--text); margin-right: 4px; }
+.mem-chip .mc-save { font: 600 12.5px Inter, system-ui, sans-serif; padding: 6px 12px; border-radius: 999px; border: 0; background: #3ee6a8; color: #03140d; cursor: pointer; transition: transform .25s var(--spring); }
+.mem-chip .mc-save:hover { transform: translateY(-1px) scale(1.04); }
+.mem-chip .mc-x { width: 28px; height: 28px; border-radius: 8px; border: 0; background: transparent; color: var(--dim); display: grid; place-items: center; cursor: pointer; }
+.mem-chip .mc-x .i { width: 14px; height: 14px; }
+.mem-chip .mc-x:hover { color: #f87171; background: rgba(248,113,113,.12); }
+
+/* Edit your last message */
+.u-edit { align-self: center; margin-right: 8px; width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--border-2, rgba(255,255,255,.1)); background: rgba(255,255,255,.03); color: var(--muted); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .2s, transform .25s var(--spring), color .2s; }
+.u-edit .i { width: 14px; height: 14px; }
+.msg.user:hover .u-edit, .u-edit:focus-visible { opacity: 1; }
+.u-edit:hover { color: #3ee6a8; transform: rotate(-8deg); }
+@media (pointer: coarse) { .u-edit { opacity: .8; } }
+
+/* Images Nova made: they develop in like a photo, with quiet actions underneath */
+.gen-imgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 6px 0 14px; }
+.gen-img { margin: 0; border-radius: 18px; overflow: hidden; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.03); box-shadow: 0 24px 50px -28px rgba(0,0,0,.8); animation: imgDevelop 1.1s var(--out) both; max-width: 520px; }
+@keyframes imgDevelop { from { opacity: 0; filter: blur(14px) saturate(.4); transform: scale(.97); } }
+.gen-img img { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: cover; background: rgba(255,255,255,.04); transition: transform .5s var(--out); }
+.gen-img:hover img { transform: scale(1.02); }
+.gen-img figcaption { display: flex; gap: 6px; padding: 8px; border-top: 1px solid rgba(255,255,255,.07); }
+.gen-img figcaption .act { text-decoration: none; }

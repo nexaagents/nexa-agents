@@ -19,7 +19,12 @@ Formatting (the app renders only this, so follow it exactly):
 - Lists use "- " at the start of the line.
 - Anything the user may copy as is (a tweet, an email, a customer reply, a caption) goes on lines starting with "> ".
 - For a comparison of several options, a table with pipes is fine: a header row, a separator row like | --- | --- |, then one row per option.
-- Use **bold** for a few key words. No # headings, no code blocks, no numbered lists.`;
+- Use **bold** for a few key words. No # headings, no code blocks, no numbered lists.
+
+Hidden lines for the app (the user never sees them):
+- At the very end of every reply, on its own line, write exactly: [[next: first | second | third]] with three short follow-up requests the user is likely to want next, written as the user would type them, in the user's language, specific to this conversation (under eight words each).
+- When the user's latest message says something lasting about themselves (what they sell or run, their job, their audience, where they are, their goals, or how they like answers), add one more line after it: [[remember: the fact in one short sentence starting with "I"]]. Example: the user writes "I sell handmade leather sneakers for teenagers in Jakarta. Write a caption" -> [[remember: I sell handmade leather sneakers for teenagers in Jakarta.]] Skip it when the fact is already in what you know about the user, or when the message has no such fact.
+- Never mention or explain these lines.`;
 
 export const AGENTS = {
   scout: {
@@ -89,6 +94,7 @@ How you work:
 - Offer a handful of genuinely different directions (not variations of one idea). For each: the idea, a line on the vibe, and why it fits the audience.
 - For names, check they are short, easy to say and spell, and hint at the meaning. Point out names that look too generic or likely taken.
 - For campaigns, give the core idea, one headline, the hook for social, and a simple visual.
+- When the user asks for a visual (a logo, a social post image, a poster, a banner, a product mockup, an illustration), make it with generate_image when that tool is available: one image per direction, at most two per message. Then say in a line what you made and how to refine it.
 - End by asking which direction to push further, and suggest how you would develop the strongest one.`,
   },
 };

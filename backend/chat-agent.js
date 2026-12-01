@@ -10,10 +10,11 @@ import { marketEnabled, findSymbols, snapshot, marketLines, cardData } from "./m
 const API = "https://generativelanguage.googleapis.com/v1beta/models";
 const RETRYABLE = new Set([404, 408, 429, 500, 502, 503, 504]);
 const MAX_TURNS = 4;
-const BUDGET = { web_search: 2, read_page: 2, calculate: 6, market_data: 3 };
+const BUDGET = { web_search: 2, read_page: 2, calculate: 6, market_data: 3, generate_image: 2 };
 
-function toolDecls({ search }) {
+function toolDecls({ search, images }) {
   const d = [];
+  if (images) d.push({ name: "generate_image", description: "Create an image (logo, social post visual, poster, product mockup, illustration, banner). Write a detailed prompt in English: subject, style, composition, colors, lighting and background. Keep any text inside the image to one or two short words.", parameters: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] } });
   if (search) d.push({ name: "web_search", description: "Search the live web for fresh facts, news, prices or anything you are not sure about. Returns titles, URLs and excerpts.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } });
   d.push({ name: "read_page", description: "Open a public web page (for example a link the user shared) and return its main text.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } });
   d.push({ name: "calculate", description: "Evaluate an arithmetic expression exactly, e.g. (1250 - 980) / 980 * 100. Supports + - * / ^ ( ), %, sqrt, abs, round, min, max, pow, log.", parameters: { type: "object", properties: { expression: { type: "string" } }, required: ["expression"] } });
@@ -79,14 +80,14 @@ async function streamTurn(model, body, { signal, onText, firstMs }) {
  * canSearch(): async, returns true when the user's search allowance allows one more web search.
  * Resolves { model, text, finishReason, used: [tool names] }.
  */
-export async function agentChat({ system, messages, temperature = 0.7, onText, onTool, signal, canSearch, allowSearch = true, firstMs = 20_000, market = [] }) {
+export async function agentChat({ system, messages, temperature = 0.7, onText, onTool, signal, canSearch, allowSearch = true, firstMs = 20_000, market = [], makeImage = null }) {
   if (!process.env.GEMINI_API_KEY) throw Object.assign(new Error("no key"), { code: "no_key" });
   const contents = messages.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: m.attachment ? [{ inlineData: { mimeType: m.attachment.mime, data: m.attachment.data } }, { text: m.content }] : [{ text: m.content }],
   }));
-  const tools = toolDecls({ search: allowSearch && searchEnabled() });
-  const used = { web_search: 0, read_page: 0, calculate: 0, market_data: 0 };
+  const tools = toolDecls({ search: allowSearch && searchEnabled(), images: !!makeImage });
+  const used = { web_search: 0, read_page: 0, calculate: 0, market_data: 0, generate_image: 0 };
   let model = null, text = "", finishReason = "", sawText = false;
   const emit = (t) => { sawText = true; onText(t); };
 
@@ -143,6 +144,17 @@ export async function agentChat({ system, messages, temperature = 0.7, onText, o
           onTool({ id: tid, name, label: "Calculating", detail: "" });
           response = calculate(expr);
           onTool({ id: tid, done: true, ok: !response.error });
+        } else if (name === "generate_image") {
+          const prompt = String(args.prompt || "").slice(0, 1500).trim();
+          onTool({ id: tid, name, label: "Creating an image", detail: "" });
+          try {
+            const url = await makeImage(prompt);
+            onTool({ id: tid, done: true, ok: true, image: url, prompt });
+            response = { ok: true, note: "The image is now shown to the user above your reply. Describe it briefly and offer one or two ways to refine it. Do not paste the URL." };
+          } catch (err) {
+            onTool({ id: tid, done: true, ok: false });
+            response = { error: err.code === "daily_limit" ? "The daily image allowance is used up. Describe the design in words instead." : err.code === "blocked" ? "That image could not be created. Suggest a different direction." : "The image service is busy. Describe the design in words and suggest trying again." };
+          }
         } else if (name === "market_data") {
           const q = String(args.query || "").replace(/[^\w .&$-]/g, "").trim().slice(0, 60);
           onTool({ id: tid, name, label: "Checking market data", detail: q });

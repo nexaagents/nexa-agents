@@ -28,7 +28,7 @@
       sug: [["Angry customer", "Charged twice", "This is RIDICULOUS!! I was charged twice for my order and nobody answers my emails!!"], ["Pesan Bahasa Indonesia", "Paket belum sampai", "Halo kak, paket saya belum sampai juga padahal udah lama banget, kenapa ya? Tolong dicek dong"], ["Triage a pile", "Several tickets at once", "My package is late again and I need it for a gift\nI was charged twice this month, please fix this ASAP\nI cannot log in to my account since yesterday\nJust wanted to say I love the new update, thank you!\nWhere can I download my invoice?"], ["Bug report", "App keeps crashing", "Your app keeps crashing every time I open the camera. Please help."]],
       cmds: [["/reply", "Draft a reply", ""], ["/triage", "Paste tickets, one per line", ""]] },
     nova: { name: "Nova", tag: "Creative agent", icon: "🎨", color: "rgba(163,230,53,.2)", svg: "nova", grad: "linear-gradient(135deg,#e597ad,#9a4a66)", hello: "I brainstorm names, slogans, campaigns and logo ideas whenever you feel stuck.",
-      sug: [["Name my brand", "Coffee subscription", "Name my coffee subscription brand"], ["Campaign ideas", "For a fitness app", "Campaign ideas for a fitness app"], ["Slogans", "For a cozy bakery", "Slogan ideas for a cozy bakery"], ["Logo concepts", "With palette ideas", "Brainstorm a logo for a travel app"]],
+      sug: [["Name my brand", "Coffee subscription", "Name my coffee subscription brand"], ["Campaign ideas", "For a fitness app", "Campaign ideas for a fitness app"], ["Slogans", "For a cozy bakery", "Slogan ideas for a cozy bakery"], ["Design a logo", "Made as a real image", "Design a minimalist logo for a travel app called Wander"]],
       cmds: [["/names", "Name ideas", "Name ideas for "], ["/slogan", "Slogan ideas", "Slogan ideas for "], ["/campaign", "Campaign concepts", "Campaign ideas for "], ["/logo", "Logo concepts", "Logo ideas for "]] },
   };
   // SVG icon from the sprite in agents.html
@@ -92,6 +92,32 @@
     return html;
   }
   const plain = (s) => s.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^>\s?/gm, "");
+  // The AI ends replies with hidden lines: [[next: a | b | c]] and sometimes [[remember: ...]].
+  const META_LINE = /^[ \t]*\[\[(next|remember):[^\]\n]*\]\][ \t]*$/gim;
+  const hideMeta = (t) => t.replace(META_LINE, "").replace(/\[\[[^\]\n]*$/, "").replace(/\n{3,}/g, "\n\n").trimEnd();
+  function parseReplyMeta(raw) {
+    const next = [];
+    for (const m of raw.matchAll(/\[\[next:\s*([^\]\n]+)\]\]/gi)) for (const q of m[1].split("|")) { const s = q.trim().replace(/^["']|["']$/g, ""); if (s && s.length <= 90 && !next.includes(s)) next.push(s); }
+    const rm = raw.match(/\[\[remember:\s*([^\]\n]+)\]\]/i);
+    const remember = rm ? rm[1].trim().replace(/^["']|["']$/g, "").slice(0, 160) : null;
+    return { text: hideMeta(raw).trim(), next: next.slice(0, 3), remember };
+  }
+  // Images Nova made: only our storage or inline JPEG/PNG data are shown
+  const safeImg = (u) => typeof u === "string" && (/^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/nexa-images\//i.test(u) || /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(u));
+  function genImgHtml(list) {
+    const ok = (list || []).filter((x) => x && safeImg(x.url)).slice(0, 4);
+    if (!ok.length) return "";
+    return `<div class="gen-imgs">${ok.map((x) => `<figure class="gen-img"><img src="${x.url}" alt="${esc((x.prompt || "Image made by Nova").slice(0, 140))}" loading="lazy"><figcaption><button class="act" data-imgdl="${esc(x.url)}">${icon("download")}<span>Download</span></button><a class="act" href="${esc(x.url)}" target="_blank" rel="noopener">${icon("image")}<span>Open full size</span></a></figcaption></figure>`).join("")}</div>`;
+  }
+  async function downloadImage(u) {
+    try {
+      const blob = await (await fetch(u)).blob();
+      const href = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement("a"), { href, download: "nexa-nova-image.jpg" });
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(href), 1500);
+    } catch { window.open(u, "_blank", "noopener"); }
+  }
+  const aboutHas = (fact) => { const a = ((state.profile && state.profile.about) || "").toLowerCase(); return !!a && a.includes(fact.toLowerCase().slice(0, 40)); };
   const chartHtml = (data) => {
     if (!data || !data.length) return "";
     const max = Math.max(...data.map((d) => d.value), 1);
@@ -184,7 +210,7 @@
     return `<div class="msg bot" data-id="${m.id}">${avatar(a)}<div class="body">
       <div class="who">${esc(a.name)}<span>· ${when(m.ts)}${m.ai ? ` · ${icon("sparkle")} ${esc(m.ai)}` : ""}</span></div>
       ${m.task ? taskSumHtml(m) : m.steps && m.steps.length ? stepsHtml(m.steps) : ""}
-      ${m.market ? marketCardsHtml(m.market) : ""}<div class="md">${md(m.text)}</div>${chartHtml(m.chart)}${m.refs && m.refs.length ? `<div class="doc-refs"><span class="dr-l">From your documents</span>${m.refs.slice(0, 4).map((r) => `<span class="dr">${icon("file")}${esc(r)}</span>`).join("")}</div>` : ""}
+      ${m.market ? marketCardsHtml(m.market) : ""}${m.images ? genImgHtml(m.images) : ""}<div class="md">${md(m.text)}</div>${chartHtml(m.chart)}${m.refs && m.refs.length ? `<div class="doc-refs"><span class="dr-l">From your documents</span>${m.refs.slice(0, 4).map((r) => `<span class="dr">${icon("file")}${esc(r)}</span>`).join("")}</div>` : ""}
       <div class="actions">
         <button class="act" data-act="copy">${icon("copy")}<span>Copy</span></button>
         <button class="act" data-act="listen" aria-label="Read this reply aloud">${icon("volume")}<span>Listen</span></button>
@@ -193,7 +219,8 @@
         ${m.task ? `<button class="act" data-act="pdf">${icon("download")}<span>PDF</span></button><button class="act" data-act="report">${icon("edit")}<span>Markdown</span></button>${tableRows(m.text).length ? `<button class="act" data-act="csv">${icon("grid")}<span>CSV</span></button>` : ""}` : ""}
         ${isLast ? `<button class="act" data-act="regen">${icon("refresh")}<span>Regenerate</span></button>` : ""}
       </div>
-      ${isLast ? `<div class="follow">${followUps(skillOf(state.agent), chatHasFile() ? "\u0000file" : lastUser).map((f) => `<button data-follow="${esc(f)}">${esc(f)}</button>`).join("")}</div>` : ""}
+      ${m.remember ? `<div class="mem-chip" data-mid="${m.id}"><span class="mc-ic">${icon("sparkle")}</span><span class="mc-t"><b>Remember this?</b> ${esc(m.remember)}</span><button class="mc-save" data-mem="save">Save</button><button class="mc-x" data-mem="skip" aria-label="Not now">${icon("x")}</button></div>` : ""}
+      ${isLast ? `<div class="follow">${(m.next && m.next.length ? m.next : followUps(skillOf(state.agent), chatHasFile() ? "\u0000file" : lastUser)).map((f) => `<button data-follow="${esc(f)}">${esc(f)}</button>`).join("")}</div>` : ""}
     </div></div>`;
   }
 
@@ -210,6 +237,7 @@
     }
     let lastUser = "";
     const lastBot = msgs.map((m) => m.role).lastIndexOf("bot");
+    const lastUserIdx = msgs.map((m) => m.role).lastIndexOf("user");
     // Re-renders show messages instantly; only the newest user message slides in.
     const firstPaint = !$("#thread").querySelector(".msg");
     $("#thread").classList.toggle("settled", !firstPaint);
@@ -217,7 +245,7 @@
       if (m.role === "user" && m.file && (m.file.kind === "pdf" || m.file.kind === "image")) { lastUser = "\u0000file"; const th = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.file.thumb || "") ? m.file.thumb : ""; return `<div class="msg user"><div class="bubble att"><div class="att-file">${th ? `<img class="att-img" src="${th}" alt="" />` : `<span class="att-ico">${icon(m.file.kind === "pdf" ? "file" : "image")}</span>`}<span><b>${esc(m.file.name)}</b><small>${m.file.kind === "pdf" ? "PDF document" : "Image"}</small></span></div>${m.text ? `<div class="att-q">${esc(m.text)}</div>` : ""}</div></div>`; }
       if (m.role === "user" && m.file) { lastUser = ""; return `<div class="msg user"><div class="bubble file"><span class="fi">${m.file.kind === "data" ? "📊" : "📄"}</span><span><b>${esc(m.file.name)}</b><small>${m.file.kind === "data" ? "Data file" : "Text file"}</small></span></div></div>`; }
       if (m.role === "user" && m.task) { lastUser = ""; return `<div class="msg user"><div class="bubble task-goal"><span class="tg">${icon(m.mode === "deep" ? "layers" : "target")} ${m.mode === "deep" ? "Deep research" : "Task"}</span>${esc(m.text)}</div></div>`; }
-      if (m.role === "user") { lastUser = m.text; return `<div class="msg user"><div class="bubble">${esc(m.text)}</div></div>`; }
+      if (m.role === "user") { lastUser = m.text; const canEdit = i === lastUserIdx && !busy && !m.task; return `<div class="msg user" data-id="${m.id}">${canEdit ? `<button class="u-edit" data-uedit title="Edit and resend" aria-label="Edit your message">${icon("edit")}</button>` : ""}<div class="bubble">${esc(m.text)}</div></div>`; }
       return botHtml(m, a, i === lastBot && !busy, lastUser);
     }).join("");
     scrollDown(true);
@@ -282,10 +310,11 @@
     $(".steps-head", wrap).innerHTML = `<span class="ic ok">${icon("check")}</span>Worked through ${numWord(result.steps.length)} steps<span class="chev">${icon("chevron")}</span>`;
 
     const body = $(".md", wrap);
-    let aiText = null, aiStopped = false;
+    let aiText = null, aiStopped = false, aiNext = null, aiRemember = null, genImages = [];
     if (useAI && !stopFlag) {
       try {
         const toolLis = {};
+        genImages = [];
         const out = await streamAI(agentId, body, (e) => {
           if (!e.done) {
             const li = document.createElement("li");
@@ -298,6 +327,7 @@
           } else {
             const li = toolLis[e.id];
             if (li) { const ic = li.querySelector(".ic"); ic.className = "ic ok"; ic.innerHTML = icon(e.ok ? "check" : "x"); li.classList.add("done"); }
+            if (e.image) { genImages.push({ url: e.image, prompt: e.prompt || "" }); body.insertAdjacentHTML("beforebegin", genImgHtml([{ url: e.image, prompt: e.prompt || "" }])); scrollDown(); }
             if (e.market) { AI.lastMarket = (AI.lastMarket || []).concat(e.market).slice(0, 2); body.insertAdjacentHTML("beforebegin", marketCardsHtml([e.market])); }
             if (Object.values(toolLis).every((x) => x.classList.contains("done"))) {
               $(".steps", wrap).classList.add("collapsed");
@@ -305,7 +335,7 @@
             }
           }
         });
-        aiText = out.text; aiStopped = out.aborted;
+        aiText = out.text; aiStopped = out.aborted; aiNext = out.next || null; aiRemember = out.remember || null;
         $(".who span", wrap).textContent = `· ${AI.label}`;
       } catch (err) {
         if (err.blocked) { result.text = "I can't help with that one. Try asking me something else."; result.steps = [...result.steps, "Request declined"]; }
@@ -336,7 +366,7 @@
     // Source chips only for documents the answer really cites, like "(from menu.pdf)".
     const refs = (aiText !== null ? (AI.lastRefs || []).filter((r) => finalText.toLowerCase().includes(r.toLowerCase())) : result.refs) || [];
     const market = aiText !== null ? AI.lastMarket : null; AI.lastMarket = null;
-    msgs.push({ id: uid(), role: "bot", text: finalText, steps: result.steps, chart: finished ? result.chart : null, ts: Date.now(), ...(aiText !== null ? { ai: AI.label } : {}), ...(refs && refs.length ? { refs } : {}), ...(market ? { market } : {}) });
+    msgs.push({ id: uid(), role: "bot", text: finalText, steps: result.steps, chart: finished ? result.chart : null, ts: Date.now(), ...(aiText !== null ? { ai: AI.label } : {}), ...(refs && refs.length ? { refs } : {}), ...(market ? { market } : {}), ...(genImages.length ? { images: genImages } : {}), ...(aiNext && aiNext.length ? { next: aiNext } : {}), ...(aiRemember && !aboutHas(aiRemember) ? { remember: aiRemember } : {}) });
 
     // Tasks come from the user's own list (parsed locally), so they are added the same way with or without AI.
     if (finished && local.tasks && local.tasks.length) {
@@ -361,6 +391,34 @@
 
   // Thread clicks
   $("#thread").addEventListener("click", (e) => {
+    const dl = e.target.closest("[data-imgdl]");
+    if (dl) { if (safeImg(dl.dataset.imgdl)) downloadImage(dl.dataset.imgdl); return; }
+    // "Remember this?" chip: save the fact to About you, or dismiss it
+    const mem = e.target.closest("[data-mem]");
+    if (mem) {
+      const mm = chat().find((x) => x.id === mem.closest(".mem-chip").dataset.mid);
+      if (mm && mm.remember) {
+        if (mem.dataset.mem === "save") {
+          const cur = ((state.profile && state.profile.about) || "").trim();
+          state.profile = { ...(state.profile || {}), about: (cur ? cur + "\n" : "") + mm.remember };
+          state.profile.about = state.profile.about.slice(-800);
+          toast("Saved to About you. Every agent now knows this");
+        }
+        delete mm.remember; save();
+        const chip = mem.closest(".mem-chip"); chip.classList.add("out"); setTimeout(() => chip.remove(), 300);
+      }
+      return;
+    }
+    // Edit your last message: put it back in the composer and drop it with its reply
+    if (e.target.closest("[data-uedit]")) {
+      if (busy) return;
+      const msgs = chat(), idx = msgs.findIndex((x) => x.id === e.target.closest(".msg").dataset.id);
+      if (idx < 0) return;
+      const t = msgs[idx].text;
+      msgs.splice(idx); save(); renderThread();
+      input.value = t; autosize(); updateSend(); input.focus(); input.setSelectionRange(t.length, t.length);
+      return toast("Edit your message and send it again");
+    }
     const sug = e.target.closest("[data-sug]");
     if (sug) { const s = AGENTS[state.agent].sug[+sug.dataset.sug]; return send(s[2]); }
     const fol = e.target.closest("[data-follow]");
@@ -1331,15 +1389,17 @@
           try { onTool(JSON.parse(pend.slice(i + 1, nl))); } catch {}
           pend = pend.slice(nl + 1);
         }
-        body.innerHTML = md(text); body.classList.add("cursor");
+        body.innerHTML = md(hideMeta(text)); body.classList.add("cursor");
         if ($("#scroll").scrollHeight - $("#scroll").scrollTop - $("#scroll").clientHeight < 160) scrollDown(true);
       }
       body.classList.remove("cursor");
-      if (!text.trim()) throw new Error("Empty reply");
-      return { text: text.trim(), aborted: false };
+      const meta = parseReplyMeta(text);
+      body.innerHTML = md(meta.text);
+      if (!meta.text) throw new Error("Empty reply");
+      return { text: meta.text, aborted: false, next: meta.next, remember: meta.remember };
     } catch (err) {
       body.classList.remove("cursor");
-      if (err.name === "AbortError" && text.trim()) return { text: text.trim(), aborted: true };
+      if (err.name === "AbortError" && text.trim()) return { text: parseReplyMeta(text).text || "(stopped)", aborted: true };
       if (err.name === "AbortError") return { text: "(stopped)", aborted: true };
       throw err;
     } finally { aiCtrl = null; }

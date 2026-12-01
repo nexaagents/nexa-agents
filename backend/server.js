@@ -16,6 +16,7 @@ import { webSearch, sourcesBlock, searchEnabled } from "./search.js";
 import crypto from "node:crypto";
 import { runTask } from "./tasks.js";
 import { agentChat } from "./chat-agent.js";
+import { imagesEnabled, generateImage, storeImage } from "./images.js";
 import { marketEnabled, looksFinancial, findSymbols, snapshot, marketBlock, cardData } from "./market.js";
 import { cloudEnabled, publicConfig, addToWaitlist, createShare, getShare, userFromToken, useQuota, refundQuota, deleteUser } from "./supabase.js";
 
@@ -37,6 +38,7 @@ const AI_DAILY_LIMIT = Math.max(1, Number(process.env.AI_DAILY_LIMIT) || 40);
 const SEARCH_DAILY_LIMIT = Math.max(0, Number(process.env.SEARCH_DAILY_LIMIT) || 10);
 const TASK_DAILY_LIMIT = Math.max(1, Number(process.env.TASK_DAILY_LIMIT) || 5);
 const DEEP_DAILY_LIMIT = Math.max(1, Number(process.env.DEEP_DAILY_LIMIT) || 3);
+const IMAGE_DAILY_LIMIT = Math.max(1, Number(process.env.IMAGE_DAILY_LIMIT) || 10);
 const bearerToken = (req) => (req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
 const client = PROVIDER === "Claude" ? new Anthropic() : null;
 
@@ -58,7 +60,7 @@ function pageCsp(html) {
     `script-src 'self' https://cdn.jsdelivr.net ${hashes.join(" ")}`.trim(),
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob:",
+    `img-src 'self' data: blob:${sb ? " " + sb : ""}`,
     `connect-src 'self'${sb ? ` ${sb} ${sb.replace(/^https:/, "wss:")}` : ""}`,
     "worker-src 'self'", "manifest-src 'self'", "frame-src 'self'",
     "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
@@ -194,7 +196,13 @@ async function handleChat(req, res) {
 
   const temperature = (AGENTS[skill] && AGENTS[skill].temperature) ?? 0.7;
   const tools = { allowSearch: !lastHasFile && !docs.length, canSearch: async () => !userId || ((await useQuota(userId, "search", SEARCH_DAILY_LIMIT)) ?? -1) >= 0 };
-  if (PROVIDER === "Gemini") return chatWithGemini(req, res, system, messages, () => userId && refundQuota(userId, "ai"), { temperature, ...tools });
+  // The creative agent (and agents built on it) can make images
+  const makeImage = skill === "nova" && imagesEnabled() ? async (prompt) => {
+    if (userId) { const left = await useQuota(userId, "image", IMAGE_DAILY_LIMIT); if (left === null || left < 0) throw Object.assign(new Error("limit"), { code: "daily_limit" }); }
+    try { return await storeImage(userId, await generateImage(prompt)); }
+    catch (err) { if (userId) refundQuota(userId, "image"); console.warn("[image]", err.code || "", String(err.message).slice(0, 140)); throw err; }
+  } : null;
+  if (PROVIDER === "Gemini") return chatWithGemini(req, res, system, messages, () => userId && refundQuota(userId, "ai"), { temperature, makeImage, ...tools });
   return chatWithClaude(req, res, system, messages.map(({ role, content }) => ({ role, content })));
 }
 
@@ -211,7 +219,7 @@ async function chatWithGemini(req, res, system, messages, onFail = () => {}, opt
   };
   try {
     const out = await agentChat({
-      system, messages, signal: ctrl.signal, temperature: opts.temperature, allowSearch: opts.allowSearch, canSearch: opts.canSearch,
+      system, messages, signal: ctrl.signal, temperature: opts.temperature, allowSearch: opts.allowSearch, canSearch: opts.canSearch, makeImage: opts.makeImage,
       firstMs: messages.some((m) => m.attachment) ? 45_000 : 20_000,
       onText: (delta) => { start(); res.write(delta); },
       onTool: (e) => { start(); res.write(CTRL + JSON.stringify(e) + "\n"); },
@@ -501,7 +509,7 @@ const server = http.createServer(async (req, res) => {
   for (const [k, v] of Object.entries(BASE_HEADERS)) res.setHeader(k, v);
   try {
     const { pathname } = new URL(req.url, "http://x");
-    if (pathname === "/api/health" && req.method === "GET") return sendJson(res, 200, { ok: true, ai: !!PROVIDER, provider: PROVIDER, search: searchEnabled(), market: marketEnabled(), cloud: publicConfig(), model: PROVIDER === "Gemini" ? geminiModels()[0] : PROVIDER ? MODEL : null });
+    if (pathname === "/api/health" && req.method === "GET") return sendJson(res, 200, { ok: true, ai: !!PROVIDER, provider: PROVIDER, search: searchEnabled(), market: marketEnabled(), images: imagesEnabled(), cloud: publicConfig(), model: PROVIDER === "Gemini" ? geminiModels()[0] : PROVIDER ? MODEL : null });
     if (pathname === "/api/chat" && req.method === "POST") return await handleChat(req, res);
     if (pathname === "/api/task" && req.method === "POST") return await handleTask(req, res);
     if (pathname === "/api/extract" && req.method === "POST") return await handleExtract(req, res);
@@ -537,5 +545,6 @@ server.listen(PORT, () => {
   else console.log("AI: off. Put GEMINI_API_KEY in backend/.env to enable real AI replies. The site uses its local brain meanwhile.");
   console.log(`Web search for Scout: ${searchEnabled() ? "on (Tavily)" : "off (add TAVILY_API_KEY to backend/.env)"}`);
   console.log(`Live market data: ${marketEnabled() ? "on (Finnhub)" : "off (add FINNHUB_API_KEY to backend/.env)"}`);
+  console.log(`Images for Nova: ${imagesEnabled() ? "on (Cloudflare Workers AI)" : "off (add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to backend/.env)"}`);
   console.log(`Cloud (accounts, sync, short links, waitlist): ${cloudEnabled() ? "on (Supabase)" : "off (add the SUPABASE_* values to backend/.env)"}`);
 });
