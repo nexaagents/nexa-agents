@@ -7,11 +7,11 @@
 <p align="center">AI agents that do the work: research, writing, planning, analysis, support and creative ideas, in one studio.</p>
 
 <p align="center">
-  <a href="https://github.com/nexaagents/nexa-agents/releases/download/tutorial-v1/nexa-tutorial.mp4">
+  <a href="https://nexaagents.github.io/nexa-agents/">
     <img src="brand/video/nexa-tutorial-cover.png" alt="Watch the Nexa tutorial video" width="100%">
   </a>
   <br>
-  <a href="https://github.com/nexaagents/nexa-agents/releases/download/tutorial-v1/nexa-tutorial.mp4"><b>▶ Watch the tutorial</b></a> · <a href="https://github.com/nexaagents/nexa-agents/releases/tag/tutorial-v1">All downloads</a>
+  <a href="https://nexaagents.github.io/nexa-agents/"><b>▶ Watch the tutorial</b></a> · <a href="https://github.com/nexaagents/nexa-agents/releases/tag/tutorial-v1">Download the video</a>
 </p>
 
 ## Features
