@@ -48,22 +48,33 @@ window.render = async () => {
   await document.fonts.load("800 100px Inter"); await document.fonts.load("600 40px Inter"); await document.fonts.load("500 40px Inter");
   const k = softKnot(await load("data:image/png;base64,${knot}"));
   const out = {};
-  // Wide banner: knot on the right, words on the left
-  { const W = 3000, H = 1000, c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d"); bg(x, W, H);
-    const ks = 980; x.drawImage(k, W - ks - 170, (H - ks) / 2, ks, ks);
-    x.textAlign = "left"; x.textBaseline = "alphabetic";
-    x.fillStyle = "#3ee6a8"; x.font = "700 40px Inter, Arial"; x.letterSpacing = "10px"; x.fillText("AI AGENTS", 230, 300); x.letterSpacing = "0px";
-    x.fillStyle = "#f2f7f9"; x.font = "800 250px Inter, Arial"; x.letterSpacing = "-8px"; x.fillText("Nexa", 214, 530); x.letterSpacing = "0px";
-    x.fillStyle = "rgba(220,230,236,0.8)"; x.font = "500 64px Inter, Arial"; x.fillText("AI agents that do the real work.", 230, 640);
-    chips(x, ["Research", "Autonomous tasks", "Deep research", "Your documents", "Live market data"], 230, 730, 34, false);
-    out.banner = c.toDataURL("image/png"); }
-  // Social preview: centered
-  { const W = 1280, H = 640, c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d"); bg(x, W, H);
-    const ks = 330; x.drawImage(k, (W - ks) / 2, 40, ks, ks);
-    x.textAlign = "center"; x.textBaseline = "alphabetic";
-    x.fillStyle = "#f2f7f9"; x.font = "800 104px Inter, Arial"; x.letterSpacing = "-3px"; x.fillText("Nexa", W / 2, 440); x.letterSpacing = "0px";
-    x.fillStyle = "rgba(220,230,236,0.8)"; x.font = "500 34px Inter, Arial"; x.fillText("AI agents that do the real work.", W / 2, 494);
-    chips(x, ["Research", "Tasks", "Deep research", "Your documents", "Market data"], W / 2, 540, 20, true);
+  // Minimal backdrop: near-black with one soft glow
+  const plain = (x, W, H, gx, gy) => { x.fillStyle = "#040608"; x.fillRect(0, 0, W, H); const g = x.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, H * 1.1); g.addColorStop(0, "rgba(46,214,150,0.16)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.fillRect(0, 0, W, H); };
+  const W = 3000, H = 1000;
+  // A: centered lockup, logo + wordmark side by side, one quiet line under it
+  { const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d"); plain(x, W, H, 0.5, 0.5);
+    x.font = "800 190px Inter, Arial"; x.letterSpacing = "-6px"; const tw = x.measureText("Nexa").width; const ks = 300, gap = 40, total = ks + gap + tw, left = (W - total) / 2;
+    x.drawImage(k, left - 20, H / 2 - ks / 2 - 70, ks + 40, ks + 40);
+    x.fillStyle = "#f4f7f8"; x.textBaseline = "middle"; x.textAlign = "left"; x.fillText("Nexa", left + ks + gap, H / 2 - 50); x.letterSpacing = "0px";
+    x.fillStyle = "rgba(200,212,220,0.62)"; x.font = "500 52px Inter, Arial"; x.textAlign = "center"; x.fillText("AI agents that do the real work.", W / 2, H / 2 + 150);
+    out.a = c.toDataURL("image/png"); }
+  // B: only the symbol, large and centered, like a product shot
+  { const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d"); plain(x, W, H, 0.5, 0.5);
+    const ks = 900; x.drawImage(k, (W - ks) / 2, (H - ks) / 2, ks, ks);
+    out.b = c.toDataURL("image/png"); }
+  // C: left aligned headline, symbol on the right, nothing else
+  { const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d"); plain(x, W, H, 0.78, 0.5);
+    const ks = 760; x.drawImage(k, W - ks - 260, (H - ks) / 2, ks, ks);
+    x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillStyle = "#f4f7f8"; x.font = "800 150px Inter, Arial"; x.letterSpacing = "-5px";
+    x.fillText("AI agents that do", 260, 470); x.fillText("the real work.", 260, 640); x.letterSpacing = "0px";
+    x.fillStyle = "rgba(200,212,220,0.6)"; x.font = "600 46px Inter, Arial"; x.fillText("Nexa", 266, 760);
+    out.c = c.toDataURL("image/png"); }
+  // Social preview in the same minimal lockup style
+  { const SW = 1280, SH = 640, c = document.createElement("canvas"); c.width = SW; c.height = SH; const x = c.getContext("2d"); plain(x, SW, SH, 0.5, 0.5);
+    x.font = "800 108px Inter, Arial"; x.letterSpacing = "-3px"; const tw = x.measureText("Nexa").width; const ks = 170, gap = 22, total = ks + gap + tw, left = (SW - total) / 2;
+    x.drawImage(k, left - 12, SH / 2 - ks / 2 - 52, ks + 24, ks + 24);
+    x.fillStyle = "#f4f7f8"; x.textBaseline = "middle"; x.textAlign = "left"; x.fillText("Nexa", left + ks + gap, SH / 2 - 30); x.letterSpacing = "0px";
+    x.fillStyle = "rgba(200,212,220,0.62)"; x.font = "500 32px Inter, Arial"; x.textAlign = "center"; x.fillText("AI agents that do the real work.", SW / 2, SH / 2 + 86);
     out.social = c.toDataURL("image/png"); }
   return out;
 };
@@ -79,7 +90,8 @@ let id = 0; const pending = new Map(); const send = (m, p = {}) => new Promise((
 ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } };
 await send("Page.navigate", { url: "file:///" + tmp.split(path.sep).join("/") }); await sleep(2500);
 const r = (await send("Runtime.evaluate", { expression: "render()", awaitPromise: true, returnByValue: true })).result?.result?.value;
-fs.writeFileSync(path.join(here, "nexa-banner.png"), Buffer.from(r.banner.split(",")[1], "base64"));
+fs.writeFileSync(path.join(here, "nexa-banner.png"), Buffer.from(r.a.split(",")[1], "base64"));
 fs.writeFileSync(path.join(here, "nexa-social-preview.png"), Buffer.from(r.social.split(",")[1], "base64"));
-console.log("wrote nexa-banner.png and nexa-social-preview.png");
+for (const k of ["b", "c"]) fs.writeFileSync(path.join(here, "drafts", `banner-option-${k}.png`), Buffer.from(r[k].split(",")[1], "base64"));
+console.log("wrote nexa-banner.png (option A) and nexa-social-preview.png");
 fs.unlinkSync(tmp); chrome.kill(); process.exit(0);
