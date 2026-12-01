@@ -536,6 +536,7 @@
       <div class="side-label">Agents</div>
       <nav class="agent-nav" id="agentNav"></nav>
       <div class="side-foot">
+        <button class="side-link" id="aboutBtn"><svg class="i"><use href="#i-sparkle"/></svg> About you</button>
         <button class="side-link" id="paletteBtn"><svg class="i"><use href="#i-command"/></svg> Command menu <kbd id="kbdHint">Ctrl K</kbd></button>
         <button class="side-link account" id="accountBtn" hidden><svg class="i"><use href="#i-cloud"/></svg><span class="acc-dot" id="accDot"></span><span id="accLabel">Sign in to sync</span></button>
         <button class="side-link install" id="installBtn" hidden><svg class="i"><use href="#i-install"/></svg> Install Nexa app</button>
@@ -695,6 +696,21 @@
   </div>
 
   <!-- Account -->
+  <div class="lite" id="aboutModal" hidden>
+    <div class="lite-box about-box" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+      <header class="lite-head"><h3 id="aboutTitle">About you</h3><button class="icon-btn" data-close-lite aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></header>
+      <p class="lite-sub">Tell your agents who you are and how you like answers. Every agent uses this in every chat and task. It syncs with your account and you can change it any time.</p>
+      <textarea id="aboutText" rows="6" maxlength="800" placeholder="I run a small coffee brand in Lisbon. I write in English, I like short answers with bullet points, and my audience is young professionals."></textarea>
+      <div class="about-ex"><span>Add:</span>
+        <button type="button" data-about-ex="I like short answers with bullet points.">Short answers</button>
+        <button type="button" data-about-ex="Explain things simply, I am not technical.">Explain simply</button>
+        <button type="button" data-about-ex="Reply in Bahasa Indonesia.">Reply in Indonesian</button>
+        <button type="button" data-about-ex="My work: ">My work</button>
+      </div>
+      <div class="about-foot"><span id="aboutCount"></span><button type="button" class="b-save" id="aboutSave">Save memory</button></div>
+    </div>
+  </div>
+
   <div class="lite" id="accountModal" hidden>
     <div class="lite-box" role="dialog" aria-modal="true" aria-labelledby="accTitle">
       <header class="lite-head"><h3 id="accTitle">Your account</h3><button class="icon-btn" data-close-lite aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></header>

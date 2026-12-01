@@ -40,7 +40,7 @@
 
   // ---------- State ----------
   const KEY = "nexa-studio-v1";
-  const DEFAULT = { agent: "scout", view: "chat", chats: {}, history: [], conv: {}, saved: [], tasks: [], ws: innerWidth > 1180, wsTab: "saved", paused: {}, custom: [] };
+  const DEFAULT = { agent: "scout", view: "chat", chats: {}, history: [], conv: {}, profile: { about: "" }, saved: [], tasks: [], ws: innerWidth > 1180, wsTab: "saved", paused: {}, custom: [] };
   let state;
   try { state = Object.assign({}, DEFAULT, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { state = { ...DEFAULT }; }
   syncCustom();
@@ -285,7 +285,26 @@
     let aiText = null, aiStopped = false;
     if (useAI && !stopFlag) {
       try {
-        const out = await streamAI(agentId, body);
+        const toolLis = {};
+        const out = await streamAI(agentId, body, (e) => {
+          if (!e.done) {
+            const li = document.createElement("li");
+            li.innerHTML = `<span class="ic spin"></span>${esc(e.label)}${e.detail ? `: <span class="st-d">${esc(e.detail)}</span>` : ""}`;
+            list.appendChild(li); toolLis[e.id] = li;
+            result.steps.push(e.label + (e.detail ? ": " + e.detail : ""));
+            $(".steps", wrap).classList.remove("collapsed");
+            $(".steps-head", wrap).innerHTML = `<span class="ic spin"></span><span class="st-label">${esc(e.label)}</span>`;
+            scrollDown();
+          } else {
+            const li = toolLis[e.id];
+            if (li) { const ic = li.querySelector(".ic"); ic.className = "ic ok"; ic.innerHTML = icon(e.ok ? "check" : "x"); li.classList.add("done"); }
+            if (e.market) { AI.lastMarket = (AI.lastMarket || []).concat(e.market).slice(0, 2); body.insertAdjacentHTML("beforebegin", marketCardsHtml([e.market])); }
+            if (Object.values(toolLis).every((x) => x.classList.contains("done"))) {
+              $(".steps", wrap).classList.add("collapsed");
+              $(".steps-head", wrap).innerHTML = `<span class="ic ok">${icon("check")}</span>Worked through ${numWord(result.steps.length)} steps<span class="chev">${icon("chevron")}</span>`;
+            }
+          }
+        });
         aiText = out.text; aiStopped = out.aborted;
         $(".who span", wrap).textContent = `· ${AI.label}`;
       } catch (err) {
@@ -589,7 +608,8 @@
     aiCtrl = ctrl;
     try {
       const token = await Cloud.token();
-      const payload = a.custom ? { agentId: "custom", agent: sanitizeAgent(a.def), goal, mode } : { agentId, goal, mode };
+      const about = aboutText();
+      const payload = a.custom ? { agentId: "custom", agent: sanitizeAgent(a.def), goal, mode, ...(about ? { about } : {}) } : { agentId, goal, mode, ...(about ? { about } : {}) };
       const r = await fetch("/api/task", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(payload), signal: ctrl.signal });
       if ((r.headers.get("content-type") || "").includes("application/json")) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j.error || "failed"), { code: j.error || "unavailable" }); }
       if (!r.ok || !r.body) throw Object.assign(new Error("failed"), { code: "unavailable" });
@@ -744,6 +764,23 @@
   }
   function openHistory() { state.wsTab = "history"; setWs(true); save(); renderWs(); setTimeout(() => $("#histQ") && $("#histQ").focus(), 60); }
 
+  // ---------- About you (memory every agent uses) ----------
+  function openAbout() {
+    closePal();
+    const m = $("#aboutModal"); m.hidden = false;
+    const ta = $("#aboutText"); ta.value = (state.profile && state.profile.about) || "";
+    $("#aboutCount").textContent = ta.value.length > 700 ? "Almost full" : "";
+    setTimeout(() => ta.focus(), 60);
+  }
+  $("#aboutText").addEventListener("input", (e) => { $("#aboutCount").textContent = e.target.value.length > 700 ? "Almost full" : ""; });
+  $("#aboutSave").addEventListener("click", () => {
+    state.profile = { ...(state.profile || {}), about: $("#aboutText").value.trim().slice(0, 800) };
+    save(); $("#aboutModal").hidden = true;
+    toast(state.profile.about ? "Saved. Every agent now knows this about you" : "Memory cleared");
+  });
+  $("#aboutBtn").addEventListener("click", openAbout);
+  $$("[data-about-ex]").forEach((b) => b.addEventListener("click", () => { const ta = $("#aboutText"); ta.value = (ta.value ? ta.value.trim() + "\n" : "") + b.dataset.aboutEx; ta.focus(); }));
+
   // ---------- Workspace ----------
   function renderWs() {
     $$(".ws-tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === state.wsTab));
@@ -839,6 +876,7 @@
       { group: "Actions", label: "New chat", hint: "Clear the current chat", icon: { svg: "plus", grad: "linear-gradient(135deg,#46e3a6,#138a66)" }, run: () => { setView("chat"); newChat(); } },
       ...(AGENTS[state.agent].custom ? [{ group: "Actions", label: `Share ${AGENTS[state.agent].name}`, hint: "Get a link or a file", icon: { svg: "share", grad: "linear-gradient(135deg,#f2b45a,#b36a28)" }, run: () => openShare(state.agent) }] : []),
       { group: "Actions", label: "Import an agent", hint: "From a shared file", icon: { svg: "upload", grad: "linear-gradient(135deg,#a191f2,#5a49b5)" }, run: () => $("#importFile").click() },
+      { group: "Actions", label: "About you", hint: "What every agent should know about you", icon: { svg: "sparkle", grad: "linear-gradient(135deg,#46e3a6,#138a66)" }, run: () => openAbout() },
       { group: "Actions", label: "Chat history", hint: "Reopen or search past chats", icon: { svg: "search", grad: "linear-gradient(135deg,#4cc3d4,#1b6e85)" }, run: () => openHistory() },
       { group: "Actions", label: "Toggle workspace", hint: "Saved items and tasks", icon: { svg: "panel", grad: "linear-gradient(135deg,#93b6dc,#456b98)" }, run: () => setWs(!state.ws) },
       { group: "Actions", label: "Voice settings", hint: "Voices, speed and auto read", icon: { svg: "volume", grad: "linear-gradient(135deg,#4cc3d4,#1b6e85)" }, run: () => openVoice() },
@@ -1246,7 +1284,8 @@
     try { const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)); const list = JSON.parse(new TextDecoder().decode(bytes)); return Array.isArray(list) ? list.slice(0, 2) : null; } catch { return null; }
   }
 
-  async function streamAI(agentId, body) {
+  const aboutText = () => (state.profile && typeof state.profile.about === "string" ? state.profile.about.trim().slice(0, 800) : "");
+  async function streamAI(agentId, body, onTool = () => {}) {
     const a = AGENTS[agentId];
     const recent = chat(agentId).slice(-14);
     const withFile = [...recent].reverse().find((m) => ATTACH.has(m.id));
@@ -1259,7 +1298,8 @@
     const users = recent.filter((m) => m.role === "user");
     const picked = a.custom ? pickDocs(a.def, users.slice(-2).map((m) => m.text || "").join(" ")) : null;
     AI.lastRefs = picked ? picked.refs : null;
-    const payload = a.custom ? { agentId: "custom", agent: sanitizeAgent(a.def), messages: history, ...(picked ? { docs: picked.items } : {}) } : { agentId, messages: history };
+    const about = aboutText();
+    const payload = a.custom ? { agentId: "custom", agent: sanitizeAgent(a.def), messages: history, ...(picked ? { docs: picked.items } : {}), ...(about ? { about } : {}) } : { agentId, messages: history, ...(about ? { about } : {}) };
     aiCtrl = new AbortController();
     let text = "";
     try {
@@ -1276,10 +1316,21 @@
       }
       if (!r.ok || !r.body) throw new Error("AI request failed");
       const reader = r.body.getReader(), dec = new TextDecoder();
+      const CTRL = "\u001e"; let pend = "";
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        text += dec.decode(value, { stream: true });
+        pend += dec.decode(value, { stream: true });
+        // Split answer text from tool step lines ("\u001e" + JSON + newline)
+        for (;;) {
+          const i = pend.indexOf(CTRL);
+          if (i < 0) { text += pend; pend = ""; break; }
+          text += pend.slice(0, i);
+          const nl = pend.indexOf("\n", i);
+          if (nl < 0) { pend = pend.slice(i); break; }
+          try { onTool(JSON.parse(pend.slice(i + 1, nl))); } catch {}
+          pend = pend.slice(nl + 1);
+        }
         body.innerHTML = md(text); body.classList.add("cursor");
         if ($("#scroll").scrollHeight - $("#scroll").scrollTop - $("#scroll").clientHeight < 160) scrollDown(true);
       }
@@ -1297,7 +1348,7 @@
   // ---------- Cloud account + sync (Supabase) ----------
   // Signed-in users get their chats, saved items, tasks, custom agents and pauses on every device.
   // Each user can only read and write their own row (enforced by the database, not just the page).
-  const SYNC_KEYS = ["chats", "history", "conv", "saved", "tasks", "custom", "paused"];
+  const SYNC_KEYS = ["chats", "history", "conv", "profile", "saved", "tasks", "custom", "paused"];
   const META_KEY = "nexa-sync-meta";
   const readMeta = () => { try { return JSON.parse(localStorage.getItem(META_KEY) || "{}") || {}; } catch { return {}; } };
   const writeMeta = (m) => { try { localStorage.setItem(META_KEY, JSON.stringify(m)); } catch {} };
