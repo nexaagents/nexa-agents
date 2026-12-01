@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="brand/nexa-chrome-knot.png" alt="Nexa" width="120">
+  <img src="brand/nexa-banner.png" alt="Nexa: AI agents that do the real work" width="100%">
 </p>
-
-<h1 align="center">Nexa Agents</h1>
 
 <p align="center">AI agents that do the work: research, writing, planning, analysis, support and creative ideas, in one studio.</p>
 
