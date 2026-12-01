@@ -14,3 +14,6 @@ backend/data/
 Thumbs.db
 .vscode/
 .claude/
+
+# Brand drafts that were not chosen
+brand/drafts/

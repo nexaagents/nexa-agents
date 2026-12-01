@@ -1,10 +1,10 @@
 // Nexa service worker: makes the site installable and usable offline.
 // Strategy: network first (so updates show up right away), cache as the offline fallback.
-const CACHE = "nexa-shell-v3";
+const CACHE = "nexa-shell-v4";
 const SHELL = [
   "/", "/index.html", "/agents.html", "/engine.js", "/studio.js", "/404.html",
   "/dashboard/", "/dashboard/index.html", "/dashboard/app.js", "/dashboard/styles.css",
-  "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png",
+  "/manifest.webmanifest", "/icons/favicon-48.png", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png",
   "/aurora.css", "/aurora-motion.css", "/aurora-motion.js", "/aurora-gl.js", "/features-motion.css", "/task-mode.css", "/chat-plus.css",
   "/landing-aurora.css", "/scroll-fx.css", "/scroll-fx.js", "/dashboard/dashboard-aurora.css",
   "/privacy.html", "/terms.html", "/legal.css", "/legal.js",
